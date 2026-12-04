@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { createDpopNonceState } from "./dpopNonce.js";
 import { requestWithResourceDpop, requestCredentialNonce } from "./dpopIssuanceTransport.js";
 import fetch from "node-fetch";
@@ -76,6 +77,10 @@ async function runGuardedAsync(slog, label, fn, extra = {}) {
 
 function randomState() {
   return Math.random().toString(36).slice(2);
+}
+
+function randomAuthorizationNonce() {
+  return crypto.randomUUID().replaceAll("-", "");
 }
 
 function safeParseJson(str) {
@@ -243,6 +248,7 @@ export function createAuthorizationCodeIssuance(deps) {
     const authorizeUrl = new URL(authorizeEndpoint || `${apiBase}/authorize`);
     const { codeVerifier, codeChallenge, codeChallengeMethod } = createPkcePair();
     const state = randomState();
+    const nonce = randomAuthorizationNonce();
 
     const scopeResolution = runGuardedSync(
       slog,
@@ -291,6 +297,7 @@ export function createAuthorizationCodeIssuance(deps) {
       response_type: "code",
       ...(issuerState ? { issuer_state: issuerState } : {}),
       state,
+      nonce,
       client_id: walletClientId,
       redirect_uri: redirectUri,
       code_challenge: codeChallenge,

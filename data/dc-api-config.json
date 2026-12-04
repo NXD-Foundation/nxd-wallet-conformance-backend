@@ -50,7 +50,10 @@
           {
             "id": "sca_card_dpc",
             "format": "dc+sd-jwt",
-            "meta": { "vct_values": ["https://webuildconsortium.eu/sca/sca-card-dpc/1.0"] },
+            "meta": { "vct_values": [
+              "https://webuildconsortium.eu/sca/sca-card-dpc/1.0",
+              "https://wallet.stage.bankid.cz/d3884895-816a-45e6-86e2-1024783fa295/vct/bankid_sua_iban"
+            ] },
             "claims": [
               { "path": ["credential_id"] },
               { "path": ["network"] },
@@ -120,7 +123,7 @@
           {
             "id": "cmwallet",
             "format": "dc+sd-jwt",
-            "meta": { "vct_values": ["urn:eu.europa.ec.eudi:pid:1"] },
+            "meta": { "vct_values": ["urn:eu.europa.ec.eudi:pid:1", "urn:eudi:pid:1"] },
             "claims": [
               { "id": "given_name", "path": ["given_name"] },
               { "id": "family_name", "path": ["family_name"] },
@@ -170,7 +173,7 @@
           {
             "id": "cmwallet",
             "format": "dc+sd-jwt",
-            "meta": { "vct_values": ["urn:eu.europa.ec.eudi:pid:1"] },
+            "meta": { "vct_values": ["urn:eu.europa.ec.eudi:pid:1", "urn:eudi:pid:1"] },
             "claims": [
               { "id": "given_name", "path": ["given_name"] },
               { "id": "family_name", "path": ["family_name"] },

@@ -590,6 +590,9 @@ describe("CS-07 TS12 payment DC API requests", () => {
   };
   const dpcDcql = buildTs12DcqlQuery("sca-card-dpc");
   const dpcPidDcql = buildTs12DpcWithPidDcqlQuery("urn:eudi:pid:1");
+  dpcPidDcql.credentials[0].meta.vct_values.push(
+    "https://wallet.stage.bankid.cz/d3884895-816a-45e6-86e2-1024783fa295/vct/bankid_sua_iban",
+  );
   const ibanDcql = buildTs12DcqlQuery("sca-iban");
   const ibanPidDcql = buildTs12ScaWithPidDcqlQuery("sca-iban");
   const userDcql = buildTs12DcqlQuery("sca-user");
@@ -605,10 +608,11 @@ describe("CS-07 TS12 payment DC API requests", () => {
     expect(config.profiles["ts12-user"].dcql_query).to.deep.equal(userDcql);
     expect(config.profiles["ts12-user-pid"].dcql_query).to.deep.equal(userPidDcql);
     expect(config.profiles["ts12-payment"].dcql_query).to.deep.equal(dpcDcql);
-    expect(dpcPidDcql.credentials.map((c) => c.meta.vct_values[0])).to.deep.equal([
+    expect(dpcPidDcql.credentials[0].meta.vct_values).to.deep.equal([
       TS12_SCA_CARD_DPC_VCT,
-      "urn:eudi:pid:1",
+      "https://wallet.stage.bankid.cz/d3884895-816a-45e6-86e2-1024783fa295/vct/bankid_sua_iban",
     ]);
+    expect(dpcPidDcql.credentials[1].meta.vct_values).to.deep.equal(["urn:eudi:pid:1"]);
     expect(dpcPidDcql.credentials[1].claims.map((c) => c.path.join("."))).to.deep.equal([
       "given_name",
       "family_name",
@@ -628,6 +632,10 @@ describe("CS-07 TS12 payment DC API requests", () => {
       TS12_SCA_IBAN_VCT,
       TS12_PID_VCT,
     ]);
+    expect(ibanPidDcql.credentials[1].meta.vct_values).to.deep.equal([
+      TS12_PID_VCT,
+      "urn:eudi:pid:1",
+    ]);
     expect(userPidDcql.credentials.map((c) => c.meta.vct_values[0])).to.deep.equal([
       TS12_SCA_USER_VCT,
       TS12_PID_VCT,
@@ -645,7 +653,10 @@ describe("CS-07 TS12 payment DC API requests", () => {
       { ...paymentInput, profile: profile.id }, profile.dcql_query,
     );
     expect(built.dcqlQuery.credentials[1].meta.vct_values).to.deep.equal(["urn:eudi:pid:1"]);
-    expect(built.dcqlQuery.credentials[0].meta.vct_values).to.deep.equal([TS12_SCA_CARD_DPC_VCT]);
+    expect(built.dcqlQuery.credentials[0].meta.vct_values).to.deep.equal([
+      TS12_SCA_CARD_DPC_VCT,
+      "https://wallet.stage.bankid.cz/d3884895-816a-45e6-86e2-1024783fa295/vct/bankid_sua_iban",
+    ]);
     expect(built.transactionDataObj.credential_ids).to.deep.equal(["sca_card_dpc"]);
   });
 

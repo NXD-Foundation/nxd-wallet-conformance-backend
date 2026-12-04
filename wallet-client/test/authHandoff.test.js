@@ -98,6 +98,24 @@ describe("auth handoff pending context", () => {
 });
 
 describe("authorization code prepare (handoff)", () => {
+  it("includes a fresh OAuth nonce in the CS-01 PAR request", async () => {
+    let parParams;
+    const authCode = createAuthorizationCodeIssuance({
+      discoverAuthorizationServerMetadata: async () => cs01AuthorizationServerMetadata,
+      httpPostFormWithAttestationChallengeRetry: async ({ params }) => {
+        parParams = params;
+        return { ok: true, status: 201, parsedBody: { request_uri: "urn:example:par:req-nonce" }, headers: { get: () => null, entries: () => [] }, json: async () => ({ request_uri: "urn:example:par:req-nonce" }) };
+      },
+      httpPostJson: async () => ({ ok: true, json: async () => ({}) }),
+      validateAndStoreCredential: async () => {}, issueCredentialTargets: async () => ({ credentials: [], proofBindings: [] }),
+      wrapIssuanceResult: credential => credential, sleep: async () => {}, fetchImpl: async () => { throw new Error("authorize should not be fetched"); },
+    });
+    await authCode.prepareAuthorization({ profile: WALLET_PROFILES.WEBUILD_CS01, walletClientId: CS01_CLIENT_ID,
+      apiBase: cs01IssuerMetadata.credential_issuer, issuerMeta: { ...cs01IssuerMetadata }, configurationId: "VerifiableIdCard",
+      redirectUri: "https://wallet.example/oauth/callback" }, "session-par-nonce");
+    expect(parParams.nonce).to.be.a("string").and.not.empty;
+    expect(parParams.nonce).not.to.equal(parParams.state);
+  });
   it("returns authorizationUrl without fetching /authorize", async () => {
     const fetchCalls = [];
     const authCode = createAuthorizationCodeIssuance({

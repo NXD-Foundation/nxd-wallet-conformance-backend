@@ -1,8 +1,7 @@
 import express from "express";
 import fs from "fs";
-import { X509Certificate } from "node:crypto";
 import { pemToJWK } from "../utils/cryptoUtils.js";
-import { signCredentialIssuerMetadataFromConfiguredP12, signCredentialIssuerMetadata } from "../utils/issuerMetadataSigning.js";
+import { signCredentialIssuerMetadataFromConfiguredP12, signCredentialIssuerMetadata, excludeSelfSignedRoots } from "../utils/issuerMetadataSigning.js";
 import { loadProfileCredentialSigningMaterial } from "../utils/issuerProfileSigning.js";
 import { getIssuerProfile, profileIssuerUrl } from "../utils/issuerProfiles.js";
 import { PROXY_PATH } from "../utils/routeUtils.js";
@@ -143,12 +142,7 @@ metadataRouter.get(
             certPath: process.env[`ISSUER_${name}_ACCESS_CERT_PATH`] || undefined,
             keyPath: process.env[`ISSUER_${name}_ACCESS_KEY_PATH`] || undefined,
           });
-          // Configured chains may contain intermediates; omit self-signed roots.
-          const x5c = material.x5c.filter((der, index) => {
-            if (index === 0) return true;
-            const cert = new X509Certificate(Buffer.from(der, "base64"));
-            return !(cert.ca && cert.checkIssued(cert) && cert.verify(cert.publicKey));
-          });
+          const x5c = excludeSelfSignedRoots(material.x5c);
           signedMetadata = await signCredentialIssuerMetadata(issuerConfig, { privateKeyPkcs8: material.privateKeyPem, certChain: x5c });
         } else signedMetadata = await signCredentialIssuerMetadataFromConfiguredP12(issuerConfig);
         return res.type("application/jwt").send(signedMetadata);

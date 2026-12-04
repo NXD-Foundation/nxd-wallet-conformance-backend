@@ -8,7 +8,7 @@ function crlUrls(certPem) {
   const certificate = new PeculiarX509Certificate(new X509Certificate(certPem).raw);
   const extension = certificate.getExtension(CRLDistributionPointsExtension);
   return (extension?.distributionPoints || []).flatMap((point) => point.distributionPoint?.fullName || [])
-    .map((name) => String(name.value || name).replace(/^URI:/i, ""))
+    .map((name) => String(name.uniformResourceIdentifier || name.value || name).replace(/^URI:/i, ""))
     .filter((url) => /^https?:\/\//i.test(url));
 }
 
@@ -16,7 +16,7 @@ function caIssuerUrls(certPem) {
   const certificate = new PeculiarX509Certificate(new X509Certificate(certPem).raw);
   const extension = certificate.getExtension(AuthorityInfoAccessExtension);
   return (extension?.caIssuers || [])
-    .map((name) => String(name.value || name).replace(/^URI:/i, ""))
+    .map((name) => String(name.uniformResourceIdentifier || name.value || name).replace(/^URI:/i, ""))
     .filter((url) => /^https?:\/\//i.test(url));
 }
 
@@ -67,9 +67,11 @@ export async function checkCertificateRevocation({ certificatePem, issuerPem, fe
   let lastError;
   for (const url of urls) {
     try {
-      const document = await fetchDocument(url, { fetchImpl, ...network });
+      // CRLs are authenticated by their issuer signature; HTTP distribution is valid.
+      const document = await fetchDocument(url, { fetchImpl, ...network, allowInsecureHttp: true });
       const crl = new X509Crl(document.bytes);
-      if (!(await crl.verify({ publicKey: issuer }))) {
+      const publicKey = await issuer.publicKey.export({ ...issuer.publicKey.algorithm, ...crl.signatureAlgorithm }, ["verify"]);
+      if (!(await crl.verify({ publicKey }))) {
         if (strict) throw new TrustListError("CRL signature is invalid", TRUST_REASON_CODES.REVOCATION_EVIDENCE_INVALID, { url });
         throw new Error("CRL signature is invalid");
       }

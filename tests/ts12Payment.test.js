@@ -127,7 +127,10 @@ describe("TS12 payment helpers", () => {
     expect(iban.credentials).to.have.length(2);
     expect(iban.credentials[0].id).to.equal("sca_iban");
     expect(iban.credentials[0].meta.vct_values).to.deep.equal([TS12_SCA_IBAN_VCT]);
-    expect(iban.credentials[1].meta.vct_values).to.deep.equal(["urn:eu.europa.ec.eudi:pid:1"]);
+    expect(iban.credentials[1].meta.vct_values).to.deep.equal([
+      "urn:eu.europa.ec.eudi:pid:1",
+      "urn:eudi:pid:1",
+    ]);
 
     expect(iban.credentials[1].claims.map((c) => c.path.join("."))).to.deep.equal([
       "given_name",
@@ -830,7 +833,10 @@ describe("TS12 payment routes", () => {
       TS12_SCA_CREDENTIAL_ID,
       TS12_PID_CREDENTIAL_ID,
     ]);
-    expect(payload.dcql_query.credentials[1].meta.vct_values).to.deep.equal([TS12_PID_VCT]);
+    expect(payload.dcql_query.credentials[1].meta.vct_values).to.deep.equal([
+      TS12_PID_VCT,
+      "urn:eudi:pid:1",
+    ]);
     const decodedTx = JSON.parse(Buffer.from(payload.transaction_data[0], "base64url").toString("utf8"));
     expect(decodedTx.credential_ids).to.deep.equal([TS12_SCA_CREDENTIAL_ID]);
     expect(decodedTx.type).to.equal(TS12_PAYMENT_TRANSACTION_TYPE);

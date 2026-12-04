@@ -22,14 +22,15 @@ function chainsToService(service, presentedIdentity, evaluationTime, validationM
   }
 }
 
-function identityMatches(entity, presentedIdentity, evaluationTime, validationMode) {
+function identityMatches(entity, presentedIdentity, fingerprint, evaluationTime, validationMode) {
   if (!presentedIdentity) return true;
   const values = [presentedIdentity.entityId, presentedIdentity.issuer, presentedIdentity.name].filter(Boolean);
   if (values.includes(entity.id) || values.includes(entity.name)) return true;
-  if (presentedIdentity.certificateFingerprint) {
+  if (fingerprint) {
     const chainFingerprints = (presentedIdentity.certificateChain || []).map((certificatePem) => certificateFingerprint(certificatePem));
     return entity.services?.some((service) =>
-      service.certificates?.includes(presentedIdentity.certificateFingerprint)
+      service.certificates?.includes(fingerprint)
+      || service.certificates?.includes(presentedIdentity.certificateFingerprint)
       || service.certificates?.some((fingerprint) => chainFingerprints.includes(fingerprint))
       || chainsToService(service, presentedIdentity, evaluationTime, validationMode),
     ) || false;
@@ -71,14 +72,17 @@ export function evaluateTrust({ snapshot, role, operation = null, presentedIdent
   if (!lists.length) {
     return result(snapshot, false, pointerFailures.length ? TRUST_REASON_CODES.TRUST_EVALUATION_INDETERMINATE : TRUST_REASON_CODES.POINTER_NOT_FOUND, { role, operation, credentialContext, pointerFailures });
   }
-  const fingerprint = presentedIdentity.certificatePem ? certificateFingerprint(presentedIdentity.certificatePem) : presentedIdentity.certificateFingerprint;
+  const [leafCertificate] = presentedIdentity.certificateChain || [];
+  const fingerprint = presentedIdentity.certificatePem
+    ? certificateFingerprint(presentedIdentity.certificatePem)
+    : presentedIdentity.certificateFingerprint || (leafCertificate && certificateFingerprint(leafCertificate));
   const strictServiceType = validationMode === "cs18-draft" ? STRICT_ISSUANCE_SERVICE_TYPES[role] : null;
   if (validationMode === "cs18-draft" && !strictServiceType) {
     return result(snapshot, false, TRUST_REASON_CODES.UNSUPPORTED_ROLE, { role, operation, credentialContext, error: "No strict CS-18 service mapping is defined for this role" });
   }
   const negatives = [];
   for (const list of lists) {
-    const entity = list.entities.find((candidate) => identityMatches(candidate, presentedIdentity, evaluationTime, validationMode));
+    const entity = list.entities.find((candidate) => identityMatches(candidate, presentedIdentity, fingerprint, evaluationTime, validationMode));
     if (!entity) {
       negatives.push(result(snapshot, false, TRUST_REASON_CODES.ENTITY_NOT_LISTED, { role, operation, credentialContext, list: listEvidence(list) }));
       continue;

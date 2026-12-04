@@ -85,6 +85,12 @@ describe("Phase 2 explicit trust resolver", () => {
     const request = { framework: profile.id, role: "wallet-provider", operation: "verify-wia",
       presentedIdentity: { certificateFingerprint: certificateFingerprint(leafPem), certificateChain: [leafPem] } };
     expect(await resolver.resolve(request)).to.include({ trusted: true });
+    const chainOnly = await resolver.resolve({
+      ...request,
+      presentedIdentity: { certificateChain: [leafPem] },
+    });
+    expect(chainOnly).to.include({ trusted: true });
+    expect(chainOnly.evidence.certificatePath.anchorFingerprint).to.equal(certificateFingerprint(rootPem));
     setTrustResolverForTests(resolver);
     try {
       const header = { x5c: [leafPem.replace(/-----[^-]+-----/g, "").replace(/\s/g, "")] };
@@ -159,6 +165,22 @@ describe("Phase 2 explicit trust resolver", () => {
     });
     expect(unknown).to.include({ trusted: false, accepted: true, state: "indeterminate", reasonCode: "REVOCATION_UNKNOWN" });
     expect(unknown.evidence).to.include({ validationMode: "cs18-draft", acceptancePolicy: "continue-on-status-availability-failure", status: "unknown" });
+    for (const validationMode of ["pilot", "cs18-draft"]) {
+      const wrpacSnapshot = structuredClone(strictSnapshot);
+      wrpacSnapshot.lists["wrpac-provider"].entities[0].services[0].certificates = [rootFingerprint];
+      wrpacSnapshot.lists["wrpac-provider"].entities[0].services[0].certificatePems = [rootPem];
+      const request = { framework: profile.id, role: "wrpac-provider", operation: "verify-issuer-metadata",
+        presentedIdentity: { entityId: "entity-wrpac-provider", certificatePem, certificateChain: [certificatePem] },
+        policy: { validationMode } };
+      const missingStatus = await createTrustResolver({ profile, snapshot: wrpacSnapshot }).resolve(request);
+      expect(missingStatus.trusted, `WRPAC without revocation in ${validationMode}`).to.equal(false);
+      expect(missingStatus.accepted).not.to.equal(true);
+      wrpacSnapshot.lists["wrpac-provider"].entities[0].services[0].certificates = [certificateFingerprint];
+      wrpacSnapshot.lists["wrpac-provider"].entities[0].services[0].certificatePems = [certificatePem];
+      const listedLeaf = await createTrustResolver({ profile, snapshot: wrpacSnapshot }).resolve(request);
+      expect(listedLeaf.trusted, `directly listed WRPAC leaf in ${validationMode}`).to.equal(false);
+      expect(listedLeaf.accepted).not.to.equal(true);
+    }
     const rejectedSnapshot = structuredClone(strictSnapshot);
     rejectedSnapshot.lists["pid-provider"].entities = [];
     const rejected = await createTrustResolver({ profile, snapshot: rejectedSnapshot }).resolve({

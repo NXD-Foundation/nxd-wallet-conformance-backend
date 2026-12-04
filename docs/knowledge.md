@@ -127,6 +127,33 @@ WE BUILD conformance specifications live only in `docs/core/`. Do not keep
 parallel top-level `cs-0*.md` copies; a previous CS-02 duplicate had already
 drifted (`openid4vp://present` vs the approved empty-authority form).
 
+[CS-006 v1.1](core/cs-06-issuance-of-relying-party-access-and-registration-certificates.md)
+(25 August 2026, user-supplied copy) covers access and registration certificate
+issuance, certificate profiles, revocation (§7.6), and trusted-list integration
+(§7.7).
+
+The user-supplied [CS-018 baseline trust validation](core/cs-18-baseline-trust-validation.md)
+defines issuer WRPRCs in `issuer_info` as optional unless the credential
+Rulebook requires one. A present WRPRC must pass WU-TV-16; failures stop
+issuance (UP-TV-17). See §7.3, ISS-TV-08, and §9 item 13. This is a profile
+requirement. Trust-enabled wallet issuance now validates a present
+`issuer_info` registration JWT before either issuance flow starts, binding it
+to the metadata WRPAC subject identifier and the selected credential format/type.
+Missing registration remains allowed; no Rulebook requirement is configured.
+The implementation supports JWT registrations and status lists signed with the
+registration signing key; delegated status signers and CWT registrations are
+not supported and fail closed.
+
+For presented WRPAC chains, pilot and draft trust validation now require a
+listed CA anchor and validated revocation evidence for non-anchor certificates.
+Unavailable status stops issuance. Certificate revocation currently supports
+CRLs only; OCSP-only certificates fail closed pending OCSP support. The
+CRL reader supports HTTP distribution points (authenticity is established by
+the issuer signature), and verifies using the CRL signature algorithm rather
+than the algorithm used to sign the issuer certificate.
+The checked-in WRPAC therefore cannot pass these stricter checks and needs CA
+reissuance with the appropriate profile and available revocation service.
+
 WE BUILD trust-framework documentation is snapshotted in
 [`docs/trust/`](./trust/SOURCE.md) from
 [webuild-consortium/wp4-trust-group](https://github.com/webuild-consortium/wp4-trust-group).
@@ -510,10 +537,10 @@ authorized with the same profile list. The checked-in file
 intentionally has no relying parties enabled and must be populated for a deployment.
 - CS-12 SCA payment profiles over DC API (workflow `ts12-payment`) are
 `ts12-dpc`, `ts12-iban`, and `ts12-user` for the three in-scope VCTs, plus
-`ts12-dpc-pid`, `ts12-iban-pid`, and `ts12-user-pid` which add the default
-SD-JWT PID `urn:eu.europa.ec.eudi:pid:1` (same VCT as `pid-basic`) in the
-same DCQL query. The `ts12-dpc-pid` profile instead uses the official EU
-base PID VCT `urn:eudi:pid:1` (PID Rulebook section 4.2). Those combined profiles request PID Rulebook claims
+`ts12-dpc-pid`, `ts12-iban-pid`, and `ts12-user-pid` which add the PID VCTs
+`urn:eu.europa.ec.eudi:pid:1` (same VCT as `pid-basic`) and `urn:eudi:pid:1`
+(official EU base PID VCT, PID Rulebook section 4.2) in the same DCQL query.
+Those combined profiles request PID Rulebook claims
 `given_name`, `family_name`, `birthdate`, and `nationalities` (name, surname,
 date of birth, nationality), with `email`, `phone_number`, and `address`
 optional through DCQL `claim_sets`. Omitting `claims` would ask for no

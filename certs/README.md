@@ -39,8 +39,10 @@ or set `RFC_ISSUER_SECRETS_DIR` to use an existing directory:
   signs VP requests for the service registered in the WRPRC manifest.
 - `issuer-metadata.p12` contains the issuer's listed access certificate, its
   matching key, and any necessary intermediates. For the dev-i4mlab issuer,
-  use `certs/we-build-wrpac.pem` and its matching key. The leaf is directly
-  listed.
+  use `certs/we-build-wrpac.pem` and its matching key. That PEM already contains
+  the leaf followed by its directly issuing self-signed CA, with no intermediate.
+  The existing trusted-list leaf entry must be replaced by the Access CA anchor
+  by the trust infrastructure operator; changing this bundle cannot do that.
 
 For dev-i4mlab, create the metadata bundle with restricted permissions, using
 the same password configured for `WEBUILD_P12_PASSWORD` in the container
@@ -53,6 +55,15 @@ openssl pkcs12 -export -in certs/we-build-wrpac.pem \
   -inkey /path/to/matching-issuer-key.pem \
   -out secrets/issuer-metadata.p12
 ```
+
+OpenSSL includes all certificates from the input PEM in this bundle. When a
+replacement WRPAC has intermediate CAs, supply a PEM ordered leaf first, then
+intermediates, then the root if available. For a separate intermediate-chain
+file, add `-certfile /path/to/intermediates.pem` to the export command.
+Metadata signing retains the leaf and intermediates in `x5c` and removes
+self-signed CA roots. A leaf-only `x5c` is correct for the current chain because
+the leaf is issued directly by the root. The wallet obtains the trusted anchor
+from the authenticated trusted list.
 
 Copy both files to the VM's secrets directory. Keep the VM service's existing
 `image:` and `SERVER_URL`, and copy the signing environment variables and

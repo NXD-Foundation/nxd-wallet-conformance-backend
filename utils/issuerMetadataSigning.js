@@ -1,7 +1,17 @@
 import * as jose from "jose";
+import { X509Certificate } from "node:crypto";
 import { loadVerifierP12 } from "./cryptoUtils.js";
 
 export const SIGNED_ISSUER_METADATA_TYP = "openidvci-issuer-metadata+jwt";
+
+/** HAIP metadata x5c carries the leaf and intermediates; the trust anchor is obtained separately. */
+export function excludeSelfSignedRoots(certChain) {
+  return certChain.filter((der, index) => {
+    if (index === 0) return true;
+    const certificate = new X509Certificate(Buffer.from(der, "base64"));
+    return !(certificate.ca && certificate.checkIssued(certificate) && certificate.verify(certificate.publicKey));
+  });
+}
 
 function requireEs256Material({ privateKeyPkcs8, certChain }) {
   if (typeof privateKeyPkcs8 !== "string" || !privateKeyPkcs8.includes("PRIVATE KEY")) {
@@ -43,10 +53,9 @@ export async function signCredentialIssuerMetadata(metadata, signingMaterial) {
 
 export async function signCredentialIssuerMetadataFromConfiguredP12(metadata) {
   const p12Path = process.env.ISSUER_METADATA_SIGNING_P12_PATH;
-  return signCredentialIssuerMetadata(
-    metadata,
-    // An explicit metadata bundle supplies its own chain. The implicit legacy
-    // bundle still uses the verifier CA configuration.
-    loadVerifierP12({ p12Path, appendVerifierCa: !p12Path })
-  );
+  const material = loadVerifierP12({ p12Path, appendVerifierCa: !p12Path });
+  return signCredentialIssuerMetadata(metadata, {
+    ...material,
+    certChain: excludeSelfSignedRoots(material.certChain),
+  });
 }

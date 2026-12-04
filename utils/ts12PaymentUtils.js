@@ -143,6 +143,7 @@ export function buildTs12DcqlQuery(attestationType = TS12_DEFAULT_ATTESTATION_TY
 
 /** Default SD-JWT PID VCT used by `pid-basic` / `DEFAULT_DCQL_QUERY`. */
 export const TS12_PID_VCT = "urn:eu.europa.ec.eudi:pid:1";
+export const TS12_PID_BASE_VCT = "urn:eudi:pid:1";
 export const TS12_PID_CREDENTIAL_ID = "cmwallet";
 
 export const TS12_PID_DCQL_REQUIRED_CLAIM_IDS = Object.freeze([
@@ -192,7 +193,7 @@ function cloneTs12PidCredentialQuery() {
   return {
     id: TS12_PID_CREDENTIAL_ID,
     format: "dc+sd-jwt",
-    meta: { vct_values: [TS12_PID_VCT] },
+    meta: { vct_values: [TS12_PID_VCT, TS12_PID_BASE_VCT] },
     claims: TS12_PID_DCQL_CLAIMS.map((claim) => ({ id: claim.id, path: [...claim.path] })),
     claim_sets: TS12_PID_DCQL_CLAIM_SETS.map((set) => [...set]),
   };

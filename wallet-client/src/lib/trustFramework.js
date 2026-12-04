@@ -280,45 +280,10 @@ export function parseVerifierInfo(verifierInfo) {
   return { dataset, token: decodeRegistrationCertificate(certificates[0].data) };
 }
 
-async function verifyRegistrationCertificate(registrationCert, session, expectedEntityId) {
-  if (typeof registrationCert !== "string") throw new WalletTrustError("Verifier registration certificate is missing");
-  const header = decodeProtectedHeader(registrationCert);
-  const evidence = x5cEvidence(header);
-  if (!evidence) throw new WalletTrustError("Verifier registration certificate has no x5c");
-  const decision = await checkAccessCertificateTrust({
-    session,
-    certificatePem: evidence.certificatePem,
-    certificateChain: evidence.certificateChain,
-    role: "wrprc-provider",
-    operation: "wallet-verify-wrprc",
-  });
-  if (!trustDecisionAccepted(decision)) throw new WalletTrustError(`Verifier registration certificate trust rejected: ${decision?.reasonCode || "TRUST_EVALUATION_INDETERMINATE"}`, decision);
-  const verified = await jwtVerify(registrationCert, await importX509(evidence.certificatePem, header.alg || "ES256"));
-  const payload = verified.payload;
-  if (expectedEntityId && payload.sub !== expectedEntityId) throw new WalletTrustError("Verifier registration certificate entity does not match WRPAC");
-  return { payload, decision };
-}
-
-function attestationTypesFromRegistration(payload) {
-  return (payload?.provides_attestations || payload?.providesAttestations || [])
-    .flatMap((entry) => {
-      const meta = typeof entry?.meta === "string" ? JSON.parse(entry.meta) : (entry?.meta || {});
-      return meta.vct_values || [meta.vct, meta.doctype, meta.doctype_value].filter(Boolean);
-    });
-}
-
 export async function resolveIssuerScopeEvidence({ sessionId, issuerMetadata }) {
   const { session, enabled } = await isWalletTrustEnabled(sessionId);
   if (!enabled) return null;
-  const registrationCert = issuerMetadata?.registration_certificate || issuerMetadata?.registration_cert;
-  if (!registrationCert) return null;
-  const { payload, decision } = await verifyRegistrationCertificate(registrationCert, session, issuerMetadata?.credential_issuer || null);
-  await recordWalletTrustDecision(sessionId, decision, "wallet-verify-issuer-registration");
-  return {
-    verified: true,
-    registrar: payload.iss || null,
-    credentialTypes: attestationTypesFromRegistration(payload),
-  };
+  return issuerMetadata?._issuerRegistrationEvidence || null;
 }
 
 export async function enforceVerifierPresentationTrust({ sessionId, requestHeader, requestPayload, trustEvidenceBound = true }) {

@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import { evaluateTrust } from "./evaluate.js";
 import { listTypeProfile } from "./profile.js";
 import { TRUST_REASON_CODES, TrustListError } from "./errors.js";
@@ -51,7 +52,7 @@ function outputError(snapshot, request, error) {
   const availability = error.reasonCode === TRUST_REASON_CODES.REVOCATION_UNKNOWN;
   return {
     trusted: false,
-    ...(strict ? { accepted: availability } : {}),
+    ...(strict ? { accepted: safeRequest.role !== "wrpac-provider" && availability } : {}),
     state: error.reasonCode === TRUST_REASON_CODES.TRUST_EVALUATION_INDETERMINATE || error.reasonCode === TRUST_REASON_CODES.REVOCATION_UNKNOWN ? "indeterminate" : "not_trusted",
     reasonCode: error.reasonCode || TRUST_REASON_CODES.TRUST_EVALUATION_INDETERMINATE,
     evidence: {
@@ -144,6 +145,13 @@ export function createTrustResolver({ profile, snapshot = null, snapshotProvider
           acceptedStatuses: policy.acceptedStatuses,
           validationMode: policy.validationMode,
         });
+        const wrpac = request.role === "wrpac-provider" && request.presentedIdentity.certificateChain?.length;
+        if (wrpac && result.trusted) {
+          const path = result.evidence.certificatePath;
+          if (!path?.anchorPem || !new X509Certificate(path.anchorPem).ca || path.chain.length < 2) {
+            return { ...result, trusted: false, accepted: false, reasonCode: TRUST_REASON_CODES.CERTIFICATE_PATH_INVALID };
+          }
+        }
         if (policy.validationMode === "cs18-draft") {
           result.accepted = result.trusted;
           result.evidence.validationMode = policy.validationMode;
@@ -174,7 +182,7 @@ export function createTrustResolver({ profile, snapshot = null, snapshotProvider
         }
         if (result.trusted && request.presentedIdentity.certificateChain?.length) {
           const presentedPath = request.presentedIdentity.certificateChain;
-          const path = policy.validationMode === "cs18-draft"
+          const path = wrpac || policy.validationMode === "cs18-draft"
             ? (result.evidence.certificatePath?.chain || presentedPath)
             : presentedPath.slice(0, 1);
           const anchorFingerprint = result.evidence.certificatePath?.anchorFingerprint;
@@ -182,11 +190,14 @@ export function createTrustResolver({ profile, snapshot = null, snapshotProvider
           const revocationEvidence = [];
           for (let index = 0; index < nonAnchors.length; index++) {
             const revocation = await checkCertificateRevocation({
-              certificatePem: nonAnchors[index], issuerPem: nonAnchors[index + 1] || null, evaluationTime,
-              strict: policy.validationMode === "cs18-draft",
+              certificatePem: nonAnchors[index], issuerPem: path[path.indexOf(nonAnchors[index]) + 1] || result.evidence.certificatePath?.anchorPem || null, evaluationTime,
+              strict: wrpac || policy.validationMode === "cs18-draft",
               network: { timeoutMs: profile.network.timeoutMs, maxBytes: profile.network.maxBytes, allowInsecureHttp: profile.network.allowInsecureHttp === true },
             });
             revocationEvidence.push(revocation);
+            if (wrpac && revocation.status !== "good") {
+              return { ...result, trusted: false, accepted: false, state: "indeterminate", reasonCode: TRUST_REASON_CODES.REVOCATION_UNKNOWN, evidence: { ...result.evidence, revocation: revocationEvidence } };
+            }
             if (policy.validationMode === "cs18-draft" && revocation.status !== "good") {
               return { ...result, trusted: false, accepted: true, state: "indeterminate", reasonCode: TRUST_REASON_CODES.REVOCATION_UNKNOWN,
                 evidence: { ...result.evidence, status: "unknown", revocation: revocationEvidence } };
@@ -201,7 +212,10 @@ export function createTrustResolver({ profile, snapshot = null, snapshotProvider
           evidence: { ...result.evidence, policy, framework: request.framework },
         };
       } catch (error) {
-        if (error instanceof TrustListError) return outputError(snapshot, request, error);
+        if (error instanceof TrustListError) {
+          const result = outputError(snapshot, request, error);
+          return request.role === "wrpac-provider" ? { ...result, accepted: false } : result;
+        }
         return outputError(snapshot, request, new TrustListError(error.message, TRUST_REASON_CODES.TRUST_EVALUATION_INDETERMINATE));
       }
     },

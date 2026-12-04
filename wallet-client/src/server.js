@@ -1,3 +1,4 @@
+import { validateIssuerRegistration } from './lib/issuerRegistration.js';
 import { createDpopNonceState } from "./lib/dpopNonce.js";
 import { postFormWithAttestationNonceRetry, requestWithResourceDpop, requestCredentialNonce } from "./lib/dpopIssuanceTransport.js";
 import express from "express";
@@ -1474,7 +1475,19 @@ async function issueCredentialTargets({
   return { credentials, proofBindings };
 }
 
+async function enforceIssuerRegistrationBeforeIssuance(issuerMeta, configurationId, sessionId) {
+  const session = await loadWalletTrustSession(sessionId);
+  if (!isTrustFrameworkSession(session)) return;
+  const evidence = await validateIssuerRegistration({
+    metadata: issuerMeta,
+    configuration: issuerMeta?.credential_configurations_supported?.[configurationId],
+    checkTrust: material => checkAccessCertificateTrust({ ...material, session }),
+  });
+  issuerMeta._issuerRegistrationEvidence = evidence;
+}
+
 async function runPreAuthorizedIssuance({ profile = activeWalletProfile, walletClientId = activeWalletClientId, apiBase, issuerMeta, offerConfig = null, configurationId, preAuthorizedCode, txCodeConfig, authorizationServer, keyPath, pollTimeoutMs, pollIntervalMs, userPin }, logSessionId) {
+  await enforceIssuerRegistrationBeforeIssuance(issuerMeta, configurationId, logSessionId);
   const slog = logSessionId ? makeSessionLogger(logSessionId) : (() => {});
   runGuardedSync(slog, "[preauth] profile violation", () =>
     assertPreAuthorizedAllowed(profile, { endpoint: "pre-authorized issuance" }),
@@ -1995,6 +2008,7 @@ function getAuthCodeIssuance() {
 }
 
 async function runAuthorizationCodeIssuance(args, logSessionId) {
+  await enforceIssuerRegistrationBeforeIssuance(args.issuerMeta, args.configurationId, logSessionId);
   return getAuthCodeIssuance().runAuthorizationCodeIssuance(args, logSessionId);
 }
 

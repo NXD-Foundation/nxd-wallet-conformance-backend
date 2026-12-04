@@ -82,6 +82,44 @@ describe("signed Credential Issuer metadata", () => {
     }
   });
 
+  it("omits a self-signed root from root-level trust-framework metadata x5c", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "issuer-metadata-root-filter-"));
+    const rootKeyPath = join(directory, "root.key");
+    const rootCertPath = join(directory, "root.pem");
+    const leafPath = join(directory, "leaf.pem");
+    const chainPath = join(directory, "chain.pem");
+    const keyPath = join(directory, "leaf.key");
+    const p12Path = join(directory, "metadata.p12");
+    const originalPath = process.env.ISSUER_METADATA_SIGNING_P12_PATH;
+    const app = express();
+    app.use("/", metadataRouter);
+
+    try {
+      execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+        "-nodes", "-keyout", rootKeyPath, "-out", rootCertPath, "-subj", "/CN=Test Trust Root", "-days", "1"]);
+      const leafCertificate = new crypto.X509Certificate(readFileSync("certs/we-build-wrpac.pem"));
+      writeFileSync(leafPath, leafCertificate.toString());
+      writeFileSync(keyPath, readFileSync("certs/dev-i4mlab.aegean.gr.key.pem"));
+      writeFileSync(chainPath, `${readFileSync(leafPath, "utf8")}\n${readFileSync(rootCertPath, "utf8")}`);
+      execFileSync("openssl", ["pkcs12", "-export", "-in", chainPath, "-inkey", keyPath, "-out", p12Path, "-passout", "pass:webuild"]);
+      process.env.ISSUER_METADATA_SIGNING_P12_PATH = p12Path;
+
+      const response = await request(app)
+        .get("/.well-known/openid-credential-issuer")
+        .set("Accept", "application/jwt")
+        .expect(200);
+      const header = jose.decodeProtectedHeader(response.text);
+      const leaf = new crypto.X509Certificate(Buffer.from(header.x5c[0], "base64"));
+      await jose.jwtVerify(response.text, leaf.publicKey);
+      expect(header.x5c).to.have.length(1);
+      expect(leaf.fingerprint256).to.equal(leafCertificate.fingerprint256);
+    } finally {
+      if (originalPath === undefined) delete process.env.ISSUER_METADATA_SIGNING_P12_PATH;
+      else process.env.ISSUER_METADATA_SIGNING_P12_PATH = originalPath;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("does not downgrade JWT metadata requests when signing is unavailable", async () => {
     const originalPath = process.env.ISSUER_METADATA_SIGNING_P12_PATH;
     process.env.ISSUER_METADATA_SIGNING_P12_PATH = "certs/does-not-exist.p12";
