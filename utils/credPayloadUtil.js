@@ -568,6 +568,28 @@ export const getFerryBoardingPassSDJWTData = async (
   return { claims, disclosureFrame };
 };
 
+export const getMicroCredentialSDJWTData = () => {
+  const claims = {
+    attestation_legal_category: "non-qualified-EAA",
+    identifier: "MC-2026-0007421",
+    title: "Introduction to Applied Data Ethics",
+    givenName: "Elena",
+    familyName: "Kowalska",
+    issuerCountry: "http://publications.europa.eu/resource/authority/country/SWE",
+    awardingBody: { legalName: "Linköping University", legalIdentifier: "999852236" },
+    issuanceDate: new Date().toISOString().slice(0, 10),
+    learningOutcomes: [
+      { title: "Apply ethical reasoning", description: "Apply ethical reasoning to data science scenarios." },
+      { title: "Assess data practices", description: "Identify privacy and fairness risks in data practices." },
+    ],
+    ECTS: 3.0,
+    typeOfAssessment: ["http://data.europa.eu/snb/assessment/6a4db9f11d"],
+    formOfParticipation: "http://data.europa.eu/snb/learning-assessment/920fbb3cbe",
+    qualityAssurance: "institutional-accreditation",
+  };
+  return { claims, disclosureFrame: { _sd: Object.keys(claims) } };
+};
+
 export const getGenericSDJWTData = (decodedHeaderSubjectDID, credType) => {
   const claims = {
     // id: decodedHeaderSubjectDID || uuidv4(),

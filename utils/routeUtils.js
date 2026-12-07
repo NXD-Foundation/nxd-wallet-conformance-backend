@@ -630,6 +630,28 @@ export const DEFAULT_TRANSACTION_DATA = {
   ],
 };
 
+export const MICRO_CREDENTIAL_DCQL_QUERY = {
+  credentials: [{
+    id: "microcredential",
+    format: "dc+sd-jwt",
+    meta: { vct_values: ["https://webuildconsortium.eu/credentials/microcredential/1.0"] },
+    claims: [
+      { path: ["identifier"] },
+      { path: ["title"] },
+      { path: ["givenName"] },
+      { path: ["familyName"] },
+      { path: ["issuerCountry"] },
+      { path: ["awardingBody"] },
+      { path: ["issuanceDate"] },
+      { path: ["learningOutcomes"] },
+      { path: ["ECTS"] },
+      { path: ["typeOfAssessment"] },
+      { path: ["formOfParticipation"] },
+      { path: ["qualityAssurance"] },
+    ],
+  }],
+};
+
 // Default mDL DCQL query configuration
 export const DEFAULT_MDL_DCQL_QUERY = {
   credentials: [

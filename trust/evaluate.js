@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import { certificateFingerprint, validateCertificatePath } from "./crypto.js";
 import { listTypeProfile } from "./profile.js";
 import { TRUST_REASON_CODES } from "./errors.js";
@@ -10,6 +11,37 @@ const STRICT_ISSUANCE_SERVICE_TYPES = Object.freeze({
   "pub-eaa-provider": "http://uri.etsi.org/19602/SvcType/PubEAA/Issuance",
   "qeaa-provider": "http://uri.etsi.org/TrstSvc/Svctype/EAA/Q",
 });
+
+function certificateEvidence(pem) {
+  try {
+    const certificate = new X509Certificate(pem);
+    return { fingerprint: certificateFingerprint(pem), subject: certificate.subject,
+      issuer: certificate.issuer, serialNumber: certificate.serialNumber,
+      validFrom: certificate.validFrom, validTo: certificate.validTo, ca: certificate.ca };
+  } catch (error) {
+    return { error: error.message };
+  }
+}
+
+function candidateEvidence(list, presentedIdentity, evaluationTime, validationMode) {
+  return list.entities.map((entity) => ({
+    entityId: entity.id, name: entity.name,
+    services: (entity.services || []).map((service) => {
+      let path;
+      try {
+        if (presentedIdentity.certificateChain?.length && service.certificatePems?.length) {
+          validateCertificatePath({ certificateChain: presentedIdentity.certificateChain,
+            anchorCertificates: service.certificatePems, evaluationTime, validationMode });
+          path = { valid: true };
+        } else path = { valid: false, error: "Presented chain or listed anchor certificates missing" };
+      } catch (error) {
+        path = { valid: false, reasonCode: error.reasonCode, error: error.message };
+      }
+      return { type: service.type, name: service.name, status: service.status,
+        fingerprints: service.certificates, certificates: (service.certificatePems || []).map(certificateEvidence), path };
+    }),
+  }));
+}
 
 function chainsToService(service, presentedIdentity, evaluationTime, validationMode) {
   if (!presentedIdentity.certificateChain?.length || !service.certificatePems?.length) return false;
@@ -61,6 +93,8 @@ function listEvidence(list) {
     url: list?.source?.url || null,
     format: list?.format || null,
     sequence: list?.scheme?.sequence || null,
+    issueTime: list?.scheme?.issueTime || null,
+    nextUpdate: list?.scheme?.nextUpdate || null,
     signerFingerprint: list?.signer?.fingerprint || null,
   };
 }
@@ -80,11 +114,17 @@ export function evaluateTrust({ snapshot, role, operation = null, presentedIdent
   if (validationMode === "cs18-draft" && !strictServiceType) {
     return result(snapshot, false, TRUST_REASON_CODES.UNSUPPORTED_ROLE, { role, operation, credentialContext, error: "No strict CS-18 service mapping is defined for this role" });
   }
+  const diagnostics = {
+    validationMode, evaluationTime: new Date(evaluationTime).toISOString(),
+    presentedIdentity: { entityId: presentedIdentity.entityId, issuer: presentedIdentity.issuer,
+      name: presentedIdentity.name, fingerprint,
+      certificateChain: (presentedIdentity.certificateChain || []).map(certificateEvidence) },
+  };
   const negatives = [];
   for (const list of lists) {
     const entity = list.entities.find((candidate) => identityMatches(candidate, presentedIdentity, fingerprint, evaluationTime, validationMode));
     if (!entity) {
-      negatives.push(result(snapshot, false, TRUST_REASON_CODES.ENTITY_NOT_LISTED, { role, operation, credentialContext, list: listEvidence(list) }));
+      negatives.push(result(snapshot, false, TRUST_REASON_CODES.ENTITY_NOT_LISTED, { role, operation, credentialContext, list: listEvidence(list), candidates: candidateEvidence(list, presentedIdentity, evaluationTime, validationMode) }));
       continue;
     }
     const service = entity.services.find((candidate) => {
@@ -121,8 +161,8 @@ export function evaluateTrust({ snapshot, role, operation = null, presentedIdent
       negatives.push(result(snapshot, false, TRUST_REASON_CODES.CREDENTIAL_SCOPE_INVALID, { role, entity: entity.id, service: service.type, operation, credentialContext, scope, list: listEvidence(list) }));
       continue;
     }
-    return result(snapshot, true, "TRUSTED", { role, entity: entity.id, service: service.type, status: service.status || "implicitly-valid", operation, credentialContext, certificatePath, scope: scope || { status: "unverified" }, evaluationTime: new Date(evaluationTime).toISOString(), list: listEvidence(list), pointerFailures });
+    return result(snapshot, true, "TRUSTED", { role, entity: entity.id, service: service.type, status: service.status || "implicitly-valid", operation, credentialContext, certificatePath, scope: scope || { status: "unverified" }, ...diagnostics, list: listEvidence(list), pointerFailures });
   }
   const selected = negatives.find((candidate) => candidate.reasonCode !== TRUST_REASON_CODES.ENTITY_NOT_LISTED) || negatives[0];
-  return { ...selected, evidence: { ...selected.evidence, pointerFailures, evaluatedLists: lists.map(listEvidence) } };
+  return { ...selected, evidence: { ...selected.evidence, ...diagnostics, pointerFailures, listEvaluations: negatives.map(({ reasonCode, evidence }) => ({ reasonCode, ...evidence })), evaluatedLists: lists.map(listEvidence) } };
 }

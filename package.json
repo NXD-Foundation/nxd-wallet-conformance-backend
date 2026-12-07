@@ -18,7 +18,7 @@
     "test:pre-ship": "node scripts/preShipItbFlow.js",
     "test:pre-ship-no-trust": "node scripts/preShipItbFlow.js --no-trust",
     "fcaf:disposition-template": "node scripts/fcafDispositionRegister.js",
-    "dev": "SERVER_URL=https://a3fb-2a02-85f-ec78-5900-b0e0-72c2-536b-efc8.ngrok-free.app node server.js",
+    "dev": "SERVER_URL=https://4156-2a02-85f-ec1a-f700-9d8d-e914-b911-138a.ngrok-free.app node server.js",
     "dc-api:demo": "node clients/dc-api/serve.js",
     "raidiam:provision": "node scripts/provisionRaidiamWrprc.js"
   },

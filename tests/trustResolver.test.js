@@ -45,6 +45,16 @@ describe("Phase 2 explicit trust resolver", () => {
     snapshot = snapshotFor(profile);
   });
 
+  it("retains list candidates and failed chain matching evidence for ENTITY_NOT_LISTED", async () => {
+    const profile = await loadTrustProfile("data/trust/webuild-wp4-pilot.json");
+    const snapshot = snapshotFor(profile);
+    const result = evaluateTrust({ snapshot, role: "wrpac-provider",
+      presentedIdentity: { entityId: "unlisted", certificateFingerprint: "abc" } });
+    expect(result.reasonCode).to.equal("ENTITY_NOT_LISTED");
+    expect(result.evidence.presentedIdentity.fingerprint).to.equal("abc");
+    expect(result.evidence.evaluatedLists[0].url).to.include("wrpac-provider");
+    expect(result.evidence.candidates[0].services[0].path).to.deep.equal({ valid: false, error: "Presented chain or listed anchor certificates missing" });
+  });
   it("resolves every configured WP4 role through one request contract", async () => {
     const resolver = createTrustResolver({ profile, snapshot });
     for (const role of roles) {

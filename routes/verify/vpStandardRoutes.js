@@ -8,6 +8,7 @@ import {
   ARF_PID_DCQL_QUERY,
   TS12_DPC_PID_DCQL_QUERY,
   DEFAULT_MDL_DCQL_QUERY,
+  MICRO_CREDENTIAL_DCQL_QUERY,
   DEFAULT_TRANSACTION_DATA,
   loadConfigurationFiles,
   generateDidIdentifiers,
@@ -47,7 +48,7 @@ vpStandardRouter.use((req, res, next) => {
  * - session_id: Session identifier
  * - client_id_scheme: x509 | did:web | did:jwk | verifier_attestation
  * - profile: dcql | tx | mdl
- * - credential_profile: pid | arf-pid | ts12-dpc-pid | mdl
+ * - credential_profile: pid | arf-pid | ts12-dpc-pid | mdl | microcredential
  * - request_uri_method: get | post
  * - response_mode: direct_post | direct_post.jwt | dc_api | dc_api.jwt
  * - tx_data: true | false
@@ -86,7 +87,9 @@ vpStandardRouter.get("/vp/request", validateCs02InvocationScheme, async (req, re
 
     if (cs02Strict) {
       presentationDefinition = null;
-      dcqlQuery = credentialProfile === "mdl" ? DEFAULT_MDL_DCQL_QUERY : resolvePidDcql();
+      dcqlQuery = credentialProfile === "microcredential" ? MICRO_CREDENTIAL_DCQL_QUERY : credentialProfile === "mdl" ? DEFAULT_MDL_DCQL_QUERY : resolvePidDcql();
+    } else if (credentialProfile === "microcredential") {
+      dcqlQuery = MICRO_CREDENTIAL_DCQL_QUERY;
     } else if (credentialProfile === "mdl") {
       // For mDL, use mDL-specific presentation definition or DCQL query
       if (profile === "mdl") {
@@ -125,7 +128,7 @@ vpStandardRouter.get("/vp/request", validateCs02InvocationScheme, async (req, re
     if (profile === "dcql" || profile === "tx") {
       presentationDefinition = null;
       if (!dcqlQuery) {
-        dcqlQuery = credentialProfile === "mdl" ? DEFAULT_MDL_DCQL_QUERY : resolvePidDcql();
+        dcqlQuery = credentialProfile === "microcredential" ? MICRO_CREDENTIAL_DCQL_QUERY : credentialProfile === "mdl" ? DEFAULT_MDL_DCQL_QUERY : resolvePidDcql();
       }
     }
 

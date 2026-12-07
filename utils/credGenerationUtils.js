@@ -42,6 +42,7 @@ import {
   getPIDSDJWTData,
   getStudentIDSDJWTData,
   getGenericSDJWTData,
+  getMicroCredentialSDJWTData,
   resolveConfiguredCallerSdJwtPayload,
   getEPassportSDJWTData,
   getVReceiptSDJWTData,
@@ -606,7 +607,8 @@ export async function handleCredentialGenerationBasedOnFormat(
     }
   }
 
-  const credType = vct;
+  const credentialConfiguration = issuerConfigValues.credential_configurations_supported?.[vct];
+  const credType = credentialConfiguration?.vct || vct;
   let credPayload = {};
 
   // Determine issuer identifier based on signature type
@@ -656,6 +658,10 @@ export async function handleCredentialGenerationBasedOnFormat(
     case "ferryBoardingPassCredential":
     case "VerifiableFerryBoardingPassCredentialSDJWT":
       credPayload = await getFerryBoardingPassSDJWTData();
+      break;
+    case "MicroCredential":
+    case "https://webuildconsortium.eu/credentials/microcredential/1.0":
+      credPayload = getMicroCredentialSDJWTData();
       break;
     case "VerifiablePortableDocumentA1SDJWT":
       credPayload = getGenericSDJWTData();
@@ -1473,7 +1479,8 @@ export async function handleCredentialGenerationBasedOnFormatDeferred(
     saltGenerator: generateSalt,
   });
 
-  const credType = vct;
+  const credentialConfiguration = issuerConfigValues.credential_configurations_supported?.[vct];
+  const credType = credentialConfiguration?.vct || vct;
   let credPayload = {};
 
   // Determine issuer identifier based on signature type
@@ -1517,6 +1524,10 @@ export async function handleCredentialGenerationBasedOnFormatDeferred(
     case "ferryBoardingPassCredential":
     case "VerifiableFerryBoardingPassCredentialSDJWT":
       credPayload = await getFerryBoardingPassSDJWTData();
+      break;
+    case "MicroCredential":
+    case "https://webuildconsortium.eu/credentials/microcredential/1.0":
+      credPayload = getMicroCredentialSDJWTData();
       break;
     case "VerifiablePortableDocumentA1SDJWT":
       credPayload = getGenericSDJWTData();

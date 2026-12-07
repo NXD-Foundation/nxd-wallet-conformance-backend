@@ -76,6 +76,13 @@ that same token on later polls. Status-list cache lifetime is the earliest of
 `exp`, fetch time plus `ttl` (60 seconds when `ttl` is absent), and five
 minutes. The 60-second clock skew applies only to accepting `iat` and `exp`.
 
+Wallet `[TRUST] wallet decision` log entries expose the complete persisted decision
+under `data`, including list evidence, policy, timestamps and revocation results.
+Rejected entity matching also records the presented certificate subjects, issuers,
+fingerprints and validity, evaluated lists, listed service anchors and candidate
+path errors. ITB+ can fetch this structured evidence through the existing wallet
+`/logs/:sessionId` endpoint; the public log view preserves `data` in full.
+
 Session logs remain separate append-only Redis records, not mutable arrays in
 the session object. Issuer/verifier logs use `session-logs:<sessionId>` and the
 wallet uses `wallet:logs:<sessionId>`; existing `/logs` APIs and their current
@@ -987,6 +994,19 @@ profile interpretation, protocol support claim, or documentation location.
   forwards calls those components already expose.
 
 
+
+### Mock micro-credential demo
+
+The issuer supports a mock SD-JWT VC micro-credential under credential configuration
+`MicroCredential` with rulebook VCT
+`https://webuildconsortium.eu/credentials/microcredential/1.0`. Its fixture represents
+formally assessed learning and exposes a focused remote presentation query through
+`/vp/request?profile=dcql&credential_profile=microcredential`. The query omits optional
+identity fields and asks only for learning achievement evidence. The rulebook's
+MC-IR-01 workload wording (`notionalWorkload`) differs from its claim tables
+(`ECTS` or `volumeOfLearning`); this demo currently uses `ECTS`. See
+[mock micro-credential plan](./mock-microcredential-plan.md) and
+[rulebook](https://github.com/webuild-consortium/webuild-attestation-rulebooks-catalog/blob/main/rulebooks/rb-microcredential/README.md).
 
 ## Fast Lookup
 

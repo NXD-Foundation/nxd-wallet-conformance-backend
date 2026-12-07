@@ -111,7 +111,7 @@ export async function recordWalletTrustDecision(sessionId, decision, operation) 
     trustDecisions: [...(current.trustDecisions || []), enriched],
   });
   await setSessionValue(key, Number(process.env.WALLET_TEST_SESSION_TTL || 86400), JSON.stringify(next));
-  try { makeSessionLogger(sessionId)("[TRUST] wallet decision", { operation, trusted: decision.trusted, accepted: decision.accepted, reasonCode: decision.reasonCode, state: decision.state }); } catch {}
+  try { makeSessionLogger(sessionId)("[TRUST] wallet decision", enriched); } catch {}
 }
 
 export async function isWalletTrustEnabled(sessionId) {

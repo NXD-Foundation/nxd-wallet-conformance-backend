@@ -1,7 +1,10 @@
+import { registerLogSinks } from "../src/lib/logger.js";
+import { toPublicLogs } from "../../utils/publicLogView.js";
 import { expect } from "chai";
 import { SignJWT, importPKCS8 } from "jose";
 import { encodeRegistrationCertificate } from "../../utils/wrprc.js";
 import {
+  recordWalletTrustDecision,
   credentialMatchesRequest,
   credentialTypeFromJwtVcPayload,
   enforceIssuedCredentialTrust,
@@ -37,6 +40,25 @@ describe("wallet WE BUILD trust framework helpers", () => {
   afterEach(() => {
     clearTrustResolverForTests();
     setWalletTrustSessionStorageForTests(null);
+  });
+  it("exposes complete rejected trust evidence through the public log view", async () => {
+    const entries = [];
+    registerLogSinks({ appendSessionLog: async (id, entry) => entries.push({ id, entry }) });
+    const sessions = new Map([["wallet:test-session:evidence", JSON.stringify({ sessionId: "evidence" })]]);
+    setWalletTrustSessionStorageForTests({ get: async (key) => sessions.get(key), set: async (key, value) => sessions.set(key, value) });
+    const evidence = { evaluatedLists: [{ url: "https://example.test/tl.xml", sequence: 12 }],
+      pointerFailures: [{ reasonCode: "LIST_SIGNATURE_INVALID" }],
+      presentedIdentity: { fingerprint: "abc", certificateChain: [{ subject: "CN=RP", issuer: "CN=CA" }] },
+      candidates: [{ entityId: "CA", services: [{ path: { valid: false, error: "Invalid chain" } }] }] };
+    try {
+      await recordWalletTrustDecision("evidence", { trusted: false, state: "not_trusted", reasonCode: "ENTITY_NOT_LISTED", evidence }, "wallet-verify-wrpac");
+      await new Promise((resolve) => setImmediate(resolve));
+      const logs = toPublicLogs(JSON.parse(JSON.stringify(entries.map(({ entry }) => entry))));
+      expect(entries[0].id).to.equal("evidence");
+      expect(logs[0].data.evidence).to.deep.equal(evidence);
+      expect(logs[0].data.operation).to.equal("wallet-verify-wrpac");
+      expect(logs[0].data.evaluatedAt).to.be.a("string");
+    } finally { registerLogSinks({ appendSessionLog: async () => {} }); }
   });
   it("stores a credential from an EAA issuer listed with the generic granted status", async () => {
     const profile = await loadTrustProfile("data/trust/webuild-wp4-pilot.json");

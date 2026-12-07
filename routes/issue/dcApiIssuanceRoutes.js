@@ -35,7 +35,7 @@ const SD_JWT_FORMATS = new Set(["dc+sd-jwt", "vc+sd-jwt"]);
 const CALLER_PAYLOAD_CONFIGURATIONS = new Set([
   "VerifiablePIDSDJWT", "VerifiablePIDSDJWTAttestation", "VerifiablePIDSDJWTWUA",
   "VerifiableePassportCredentialSDJWT", "VerifiableStudentIDSDJWT",
-  "VerifiableFerryBoardingPassCredentialSDJWT", "ferryBoardingPassCredential",
+  "VerifiableFerryBoardingPassCredentialSDJWT", "ferryBoardingPassCredential", "MicroCredential",
   "VerifiablePortableDocumentA1SDJWT", "VerifiablePortableDocumentA2SDJWT",
   "VerifiablevReceiptSDJWT", "LoyaltyCard",
   "eu.europa.ec.eudi.photoid.1", "PhotoID", "eu.europa.ec.eudi.pcd.1",
