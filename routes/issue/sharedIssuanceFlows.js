@@ -542,6 +542,22 @@ const loadIssuerConfig = () => {
   }
 };
 
+const credentialConfiguration = (configurationId) => {
+  const supported = loadIssuerConfig().credential_configurations_supported || {};
+  const credConfig = supported[configurationId];
+  if (!credConfig) {
+    const availableConfigs = Object.keys(supported).join(", ") || "none";
+    throw new Error(
+      `Credential configuration not found. Received: '${configurationId}', expected: one of [${availableConfigs}]`,
+    );
+  }
+  return credConfig;
+};
+
+// Configuration id and issued vct are different. ETSIRfc001PidVcSdJwt issues urn:eu.europa.ec.eudi:pid:1.
+const issuedCredentialType = (credConfig, configurationId) =>
+  credConfig.vct || credConfig.doctype || configurationId;
+
 // Load OAuth / JWE keys used by the token and credential endpoints.
 const loadCryptographicKeys = () => {
   try {
@@ -1251,15 +1267,8 @@ const handleImmediateCredentialIssuance = async (
   httpReq = null,
 ) => {
   // Determine format from credential configuration (VCI v1.0 requirement)
-  const issuerConfig = loadIssuerConfig();
-  const credConfig = issuerConfig.credential_configurations_supported[effectiveConfigurationId];
-  if (!credConfig) {
-    const availableConfigs = Object.keys(issuerConfig.credential_configurations_supported || {}).join(', ') || 'none';
-    throw new Error(`Credential configuration not found. Received: '${effectiveConfigurationId}', expected: one of [${availableConfigs}]`);
-  }
-
-  requestBody.vct =
-    credConfig.vct || credConfig.doctype || effectiveConfigurationId;
+  const credConfig = credentialConfiguration(effectiveConfigurationId);
+  requestBody.vct = issuedCredentialType(credConfig, effectiveConfigurationId);
 
   // Determine format - default to 'dc+sd-jwt' for backward compatibility
   let format = credConfig.format || 'dc+sd-jwt';
@@ -1325,9 +1334,13 @@ const handleDeferredCredentialIssuance = async (requestBody, sessionObject, sess
   const transaction_id = generateNonce();
   const notification_id = uuidv4();
 
-  if (!requestBody.vct) {
-    requestBody.vct =
-      requestBody.credential_configuration_id || requestBody.credential_identifier;
+  const configurationId =
+    requestBody.credential_configuration_id || requestBody.credential_identifier;
+  if (configurationId) {
+    requestBody.vct = issuedCredentialType(
+      credentialConfiguration(configurationId),
+      configurationId,
+    );
   }
 
   const nowSeconds = Math.floor(Date.now() / 1000);

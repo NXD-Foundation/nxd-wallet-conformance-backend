@@ -191,6 +191,14 @@ describe('Shared Issuance Flows', () => {
               jwt: { proof_signing_alg_values_supported: ['ES256'] },
             },
           },
+          ETSIRfc001PidVcSdJwt: {
+            format: 'dc+sd-jwt',
+            vct: 'urn:eu.europa.ec.eudi:pid:1',
+            credential_signing_alg_values_supported: ['ES256'],
+            proof_types_supported: {
+              jwt: { proof_signing_alg_values_supported: ['ES256'] },
+            },
+          },
         },
         default_signing_kid: 'test-kid',
         credential_response_encryption: {
@@ -2360,6 +2368,63 @@ describe('Shared Issuance Flows', () => {
       } else {
         expect([400, 500]).to.include(response.status);
       }
+    });
+
+    it('issues ETSIRfc001PidVcSdJwt from credential_deferred using the metadata vct', async function () {
+      if (!cacheServiceRedis.client?.isReady) {
+        this.skip();
+      }
+      const { privateKey: holderPriv, publicKey: holderPub } = await jose.generateKeyPair('ES256', { extractable: true });
+      const holderPubJwk = await jose.exportJWK(holderPub);
+      const wuaJwt = await buildSignedKeyAttestationJwt({
+        fixtures: wpKaFixtures,
+        attestedKeys: [holderPubJwk],
+        claims: { jti: 'wua-etsi-deferred-pid' },
+      });
+      const nonce = cryptoUtils.generateNonce();
+      await cacheServiceRedis.storeNonce(nonce, 300);
+      const proofJwt = await new jose.SignJWT({
+        nonce,
+        iss: 'did:holder:test',
+        aud: process.env.SERVER_URL,
+      })
+        .setProtectedHeader({
+          alg: 'ES256',
+          typ: 'openid4vci-proof+jwt',
+          jwk: holderPubJwk,
+          key_attestation: wuaJwt,
+        })
+        .sign(holderPriv);
+
+      const sessionKey = 'etsi-deferred-pid-' + uuidv4();
+      const accessToken = 'etsi-deferred-pid-token-' + uuidv4();
+      await cacheServiceRedis.storePreAuthSession(sessionKey, {
+        status: 'pending',
+        isDeferred: true,
+        flowType: 'pre-auth',
+        accessToken,
+        c_nonce: nonce,
+        deferredReadyAfterSeconds: 0,
+        signatureType: 'kid-jwk',
+      });
+
+      const accepted = await request(app)
+        .post('/credential')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({
+          credential_configuration_id: 'ETSIRfc001PidVcSdJwt',
+          proofs: { jwt: [proofJwt] },
+        });
+
+      expect(accepted.status).to.equal(202);
+      const issued = await request(app)
+        .post('/credential_deferred')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ transaction_id: accepted.body.transaction_id });
+
+      expect(issued.status).to.equal(200);
+      const credential = issued.body.credentials[0].credential;
+      expect(jwt.decode(String(credential).split('~')[0]).vct).to.equal('urn:eu.europa.ec.eudi:pid:1');
     });
 
     // NEW: one-time use of c_nonce
