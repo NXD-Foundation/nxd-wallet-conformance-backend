@@ -1,3 +1,5 @@
+import { verifyRulebookJwksCredential } from '../trust/rulebookJwks.js';
+import { defaultRulebookResolver } from '../trust/rulebookResolver.js';
 import { decodeJwt, decodeProtectedHeader } from "jose";
 import { certificateFingerprint, certificateFromX5c, certificatesFromX5c } from "../trust/crypto.js";
 import { createTrustResolver } from "../trust/resolver.js";
@@ -122,14 +124,9 @@ export function trustDecisionAccepted(decision) {
 }
 
 export function resolveVerifierCredentialContext({ format, vct = null, doctype = null } = {}) {
-  const context = String(vct || doctype || "").toLowerCase();
-  if (context.includes("pid")) return { role: "pid-provider", credentialType: "pid" };
-  if (context.includes("qeaa")) return { role: "qeaa-provider", credentialType: "qeaa" };
-  if (context.includes("pub-eaa") || context.includes("pubeaa")) {
-    return { role: "pub-eaa-provider", credentialType: "pub-eaa" };
-  }
-  if (context.includes("eaa")) return { role: "eaa-provider", credentialType: "eaa" };
-  return { role: null, credentialType: format === "mso_mdoc" ? "mdoc" : "unknown" };
+  const resolved = defaultRulebookResolver.local({ vct, doctype, format });
+  const names = { PID: "pid", QEAA: "qeaa", "PuB-EAA": "pub-eaa", "non-qualified-EAA": "eaa" };
+  return { role: resolved?.role || null, credentialType: resolved ? names[resolved.legalCategory] : format === "mso_mdoc" ? "mdoc" : "unknown" };
 }
 
 export function setTrustResolverForTests(resolver) {
@@ -220,29 +217,49 @@ export async function checkVerifierCredentialTrust({
   role = null,
   scopeEvidence = null,
   operation = "verify-credential",
+  credentialSignatureVerified = false,
+  credentialJwt = null,
+  rpUrl = process.env.RP_URL,
+  trustEvidenceBound = true,
+  rulebookResolver = defaultRulebookResolver,
 } = {}) {
   if (!isTrustFrameworkSession(session)) return null;
   const trustPolicy = sessionTrustPolicy(session);
-  const context = role
-    ? { role, credentialType: vct || doctype || "unknown" }
-    : resolveVerifierCredentialContext({ format, vct, doctype });
-  if (!context.role) {
-    return {
-      trusted: false,
-      state: "not_trusted",
-      reasonCode: "UNSUPPORTED_ROLE",
-      evidence: {
-        role: null,
-        operation,
-        format,
-        vct,
-        doctype,
-        trustPolicy,
-        error: "No WP4 provider role mapping exists for this credential context",
-      },
-    };
-  }
+  let context = { role, credentialType: vct || doctype || "unknown" };
+  let rulebookEvidence = {};
   try {
+    const rulebook = await rulebookResolver.resolve({ vct, doctype, format, payload: payload || {} });
+    if (rulebook) {
+      context = { role: rulebook.role, credentialType: vct || doctype };
+      rulebookEvidence = { rulebookPolicy: rulebook.policy, legalCategory: rulebook.legalCategory,
+        vctChain: rulebook.chain, trustMechanism: rulebook.mechanism,
+        credentialSignatureVerified: credentialSignatureVerified === true };
+      if (rulebook.legalCategory === "non-qualified-EAA") {
+        if (operation === "verify-credential" && rulebook.mechanism === "vct-jwks") {
+          const decision = await verifyRulebookJwksCredential({ credentialJwt, format, rulebookResolver, expectedVct: vct, expectedIssuer: payload?.iss, rpUrl });
+          return { ...decision, evidence: { ...rulebookEvidence, ...decision.evidence, operation, role: rulebook.role, trustPolicy } };
+        }
+        const mayStore = operation === "wallet-store-credential" && rulebook.walletStoreUnchecked;
+        const verified = credentialSignatureVerified === true;
+        return {
+          accepted: mayStore && verified, trusted: false,
+          state: mayStore && verified ? "not_checked" : "not_trusted",
+          reasonCode: !verified && mayStore ? "CREDENTIAL_SIGNATURE_UNVERIFIED"
+            : mayStore ? "NON_QUALIFIED_EAA_ROOT_NOT_CHECKED" : "RULEBOOK_TRUST_ANCHOR_UNAVAILABLE",
+          evidence: { ...rulebookEvidence, operation, format, vct, doctype, role: rulebook.role,
+            issuerAuthorization: "not_checked", trustPolicy },
+        };
+      }
+    }
+    if (!context.role) return {
+      trusted: false, state: "not_trusted", reasonCode: "UNSUPPORTED_ROLE",
+      evidence: { operation, format, vct, doctype, trustPolicy, issuerAuthorization: "not_checked",
+        error: "No local rulebook policy exists for this credential context" },
+    };
+    if (operation === "wallet-store-credential" && !trustEvidenceBound) return {
+      trusted: false, state: "not_trusted", reasonCode: "CREDENTIAL_SIGNATURE_UNVERIFIED",
+      evidence: { ...rulebookEvidence, operation, trustEvidenceBound: false, issuerAuthorization: "not_checked" },
+    };
     const certificate = certificatePem || (header?.x5c?.length ? certificateFromX5c(header.x5c) : null);
     const resolvedCertificateChain = certificateChain || (header?.x5c?.length ? certificatesFromX5c(header.x5c) : certificate ? [certificate] : []);
     let certificateSubject = null;
@@ -262,6 +279,8 @@ export async function checkVerifierCredentialTrust({
         state: "not_trusted",
         reasonCode: "ANCHOR_MISMATCH",
         evidence: {
+          ...rulebookEvidence,
+          issuerAuthorization: "not_checked",
           role: context.role,
           operation,
           format,
@@ -274,7 +293,7 @@ export async function checkVerifierCredentialTrust({
       };
     }
     const resolver = await runtimeTrustResolver();
-    return resolver.resolve({
+    const decision = await resolver.resolve({
       framework: trustPolicy.profile,
       role: context.role,
       operation,
@@ -292,12 +311,17 @@ export async function checkVerifierCredentialTrust({
       },
       policy: { requireRevocation: false, validationMode: trustPolicy.validationMode || "pilot" },
     });
+    return { ...decision, evidence: { ...decision.evidence, ...rulebookEvidence,
+      issuerAuthorization: trustDecisionAccepted(decision) ? "checked" : "failed" } };
   } catch (error) {
     return {
       trusted: false,
-      state: "indeterminate",
-      reasonCode: "TRUST_EVALUATION_INDETERMINATE",
+      accepted: false,
+      state: error.code?.startsWith("RULEBOOK_") && !error.code.endsWith("UNAVAILABLE") ? "not_trusted" : "indeterminate",
+      reasonCode: error.code?.startsWith("VCT_") || error.code?.startsWith("RULEBOOK_") ? error.code : "TRUST_EVALUATION_INDETERMINATE",
       evidence: {
+        ...rulebookEvidence,
+        issuerAuthorization: "not_checked",
         role: context.role,
         operation,
         format,

@@ -1,3 +1,5 @@
+import { createRulebookResolver } from '../../trust/rulebookResolver.js';
+import { createHash } from 'node:crypto';
 import { registerLogSinks } from "../src/lib/logger.js";
 import { toPublicLogs } from "../../utils/publicLogView.js";
 import { expect } from "chai";
@@ -88,6 +90,70 @@ describe("wallet WE BUILD trust framework helpers", () => {
     const decision = await enforceIssuedCredentialTrust({ sessionId: "granted-issuer", payload: { iss: "issuer.example" }, header: { x5c }, format: "dc+sd-jwt", vct: "urn:example:unknown" });
     expect(decision).to.include({ trusted: true, reasonCode: "TRUSTED" });
     expect(decision.evidence.role).to.equal("eaa-provider");
+  });
+  for (const mode of ["pilot", "cs18-draft"]) {
+    it(`stores a signature-verified non-qualified SCA-User without trust roots in ${mode}`, async () => {
+      const sessions = new Map();
+      setWalletTrustSessionStorageForTests({ get: async (key) => sessions.get(key), set: async (key, value) => sessions.set(key, value) });
+      await storeWalletTrustDirective({ sessionId: "sca-no-roots", trustFramework: true, trustValidationMode: mode });
+      const resolve = sinon.stub().resolves({ trusted: false, reasonCode: "ENTITY_NOT_LISTED" });
+      setTrustResolverForTests({ resolve });
+      const decision = await enforceIssuedCredentialTrust({
+        sessionId: "sca-no-roots", format: "dc+sd-jwt",
+        vct: "https://webuildconsortium.eu/sca/sca-user/1.0",
+        payload: { attestation_legal_category: "non-qualified-EAA" },
+        credentialSignatureVerified: true, trustEvidenceBound: false,
+      });
+      expect(decision).to.include({ accepted: true, trusted: false, state: "not_checked", reasonCode: "NON_QUALIFIED_EAA_ROOT_NOT_CHECKED" });
+      expect(decision.evidence).to.include({ credentialSignatureVerified: true, issuerAuthorization: "not_checked", legalCategory: "non-qualified-EAA" });
+      expect(resolve.called).to.equal(false);
+      expect(JSON.parse(sessions.get("wallet:test-session:sca-no-roots")).trustDecision.reasonCode).to.equal(decision.reasonCode);
+    });
+  }
+  it("uses the same inherited bank VCT policy at the wallet boundary without list lookup", async () => {
+    const base = "https://webuildconsortium.eu/sca/sca-user/1.0";
+    const child = "https://bank.example/sca-user";
+    const parent = Buffer.from(JSON.stringify({ vct: base }));
+    const leaf = Buffer.from(JSON.stringify({ vct: child, extends: base,
+      "extends#integrity": `sha256-${createHash("sha256").update(parent).digest("base64")}` }));
+    const resolver = createRulebookResolver({ fetchMetadata: async (url) => url === base ? parent : leaf });
+    const sessions = new Map();
+    setWalletTrustSessionStorageForTests({ get: async (key) => sessions.get(key), set: async (key, value) => sessions.set(key, value) });
+    await storeWalletTrustDirective({ sessionId: "bank-vct", trustFramework: true });
+    const decision = await enforceIssuedCredentialTrust({ sessionId: "bank-vct", format: "dc+sd-jwt", vct: child,
+      payload: { category: "eaa:eu:non-qualified" }, credentialSignatureVerified: true, trustEvidenceBound: false, rulebookResolver: resolver });
+    expect(decision.accepted).to.equal(true);
+    expect(decision.evidence.vctChain).to.deep.equal([child, base]);
+  });
+
+  for (const format of ["dc+sd-jwt", "jwt_vc_json", "mso_mdoc"]) {
+    it(`never skips signature verification for non-qualified EAA storage over ${format}`, async () => {
+      const sessions = new Map();
+      setWalletTrustSessionStorageForTests({ get: async (key) => sessions.get(key), set: async (key, value) => sessions.set(key, value) });
+      await storeWalletTrustDirective({ sessionId: "unsigned-sca", trustFramework: true });
+      const type = format === "mso_mdoc" ? { doctype: "eu.webuildconsortium.sca.user.1" } : { vct: "https://webuildconsortium.eu/sca/sca-user/1.0" };
+      try {
+        await enforceIssuedCredentialTrust({ sessionId: "unsigned-sca", format, ...type, payload: { attestation_legal_category: "non-qualified-EAA" },
+          credentialSignatureVerified: false, trustEvidenceBound: false });
+        expect.fail("Expected signature rejection");
+      } catch (error) { expect(error.errorCode).to.equal("CREDENTIAL_SIGNATURE_UNVERIFIED"); }
+      const decision = await enforceIssuedCredentialTrust({ sessionId: "unsigned-sca", format, ...type, payload: { attestation_legal_category: "non-qualified-EAA" },
+        credentialSignatureVerified: true, trustEvidenceBound: false });
+      expect(decision).to.include({ accepted: true, trusted: false });
+    });
+  }
+
+  it("does not grant the wallet exception to an unknown self-declared EAA or a downgraded PID", async () => {
+    const sessions = new Map();
+    setWalletTrustSessionStorageForTests({ get: async (key) => sessions.get(key), set: async (key, value) => sessions.set(key, value) });
+    await storeWalletTrustDirective({ sessionId: "false-eaa", trustFramework: true });
+    for (const vct of ["urn:unknown:credential", "urn:eudi:pid:1"]) {
+      try {
+        await enforceIssuedCredentialTrust({ sessionId: "false-eaa", format: "dc+sd-jwt", vct,
+          payload: { attestation_legal_category: "non-qualified-EAA" }, credentialSignatureVerified: true, trustEvidenceBound: false });
+        expect.fail("Expected unapproved category rejection");
+      } catch (error) { expect(error.decision.accepted).not.to.equal(true); }
+    }
   });
   it("maps only explicitly approved credential types to provider roles", async () => {
     expect(await resolveIssuerRole({ vct: "urn:eu.europa.ec.eudi:pid:1" })).to.equal("pid-provider");
@@ -219,7 +285,7 @@ describe("wallet WE BUILD trust framework helpers", () => {
     })).to.equal(true);
   });
 
-  it("treats the local issuer role map as a lookup hint when credential scope is undeclared", async () => {
+  it("does not fall back from a recognized PID policy to a public EAA list when scope is undeclared", async () => {
     const sessions = new Map();
     setWalletTrustSessionStorageForTests({
       get: async (key) => sessions.get(key) || null,
@@ -239,6 +305,8 @@ describe("wallet WE BUILD trust framework helpers", () => {
     setTrustResolverForTests({ resolve });
     const cert = await fs.readFile(path.join(TRUST_FIXTURE_DIR, "pid.crt"), "utf8");
     const x5c = [Buffer.from(cert.replace(/-----[^-]+-----/g, "").replace(/\s+/g, ""), "base64").toString("base64")];
+    let caught;
+    try {
     await enforceIssuedCredentialTrust({
       sessionId: "undeclared-issuer-scope",
       payload: { iss: "issuer.example", vct: "urn:eu.europa.ec.eudi:pid:1" },
@@ -246,7 +314,9 @@ describe("wallet WE BUILD trust framework helpers", () => {
       format: "dc+sd-jwt",
       vct: "urn:eu.europa.ec.eudi:pid:1",
     });
-    expect(resolve.callCount).to.equal(2);
+    } catch (error) { caught = error; }
+    expect(caught?.errorCode).to.equal("ENTITY_NOT_LISTED");
+    expect(resolve.callCount).to.equal(1);
     expect(JSON.parse(sessions.get("wallet:test-session:undeclared-issuer-scope")).sessionContext.trust.decisions[0].evidence.scopeOmission.code)
       .to.equal("TRUST_SCOPE_NOT_DECLARED");
   });

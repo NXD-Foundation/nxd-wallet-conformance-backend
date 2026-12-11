@@ -1,3 +1,4 @@
+import { QES_APPROVAL_DCQL_QUERY, createQesApprovalTransactionData } from "../../utils/routeUtils.js";
 import { validateCs02InvocationScheme } from "../../utils/cs02InvocationRoutes.js";
 import express from "express";
 import path from "path";
@@ -344,7 +345,7 @@ x509Router.get("/generateVPRequestTransaction", validateCs02InvocationScheme, as
 
     const cs03 = resolveCs03VpOptions(req.query, sessionId, slog);
     let base64UrlEncodedTxData;
-    let dcqlForTx = DEFAULT_DCQL_QUERY;
+    let dcqlForTx = QES_APPROVAL_DCQL_QUERY;
     let cs03Signing = false;
     if (cs03.dcqlQuery) {
       dcqlForTx = cs03.dcqlQuery;
@@ -356,10 +357,8 @@ x509Router.get("/generateVPRequestTransaction", validateCs02InvocationScheme, as
         });
       } catch {}
     } else {
-      // IMPORTANT: When using DCQL, credential_ids in transaction_data MUST
-      // match the ids from the DCQL query (DEFAULT_DCQL_QUERY.credentials[].id)
-      // per OpenID4VP 5.1.2.8.2.2.
-      const transactionDataObj = createTransactionData(DEFAULT_DCQL_QUERY);
+      // Bind approval to the dedicated service-user credential query.
+      const transactionDataObj = createQesApprovalTransactionData();
       base64UrlEncodedTxData = Buffer.from(JSON.stringify(transactionDataObj)).toString(
         "base64url"
       );

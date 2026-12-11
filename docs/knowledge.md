@@ -114,6 +114,13 @@ Default blocking behaviour (`redirect_uri=openid4vp://`, server-side `/authorize
 fetch) is unchanged when handoff is off. Detail:
 [wallet-client/docs/auth-handoff-itb.md](../wallet-client/docs/auth-handoff-itb.md).
 
+CS-01 PAR does not require an authorization-request `nonce`, following
+[upstream issue #412](https://github.com/webuild-consortium/wp4-architecture/issues/412)
+and NOTE CS01_06 in the updated specification. Both `/par` and `/authorize/par`
+accept its omission and preserve it when supplied for compatibility. `state`
+and PKCE requirements remain in place; credential-proof and DPoP nonces retain
+their separate validation rules. The checked-in CS-01 snapshot predates this clarification.
+
 Issuer PAR requests are shared in Redis under `par-requests:<request_uri>`
 with the advertised 90-second TTL, so browser authorization can reach a
 different issuer worker. All workers must use the same Redis database.
@@ -179,8 +186,13 @@ registrar dataset and DCQL scope against that RP registration and logs RP
 identity, registration evidence, and an optional intermediary-name mismatch in
 wallet session logs. Direct-RP binding remains in effect without an intermediary
 member. Registration failures fail closed. This headless wallet does not display
-or obtain user approval, parse an undefined WRPAC association encoding, or accept
-ISO DeviceRequests carrying `euWrprc`; these are limits on CS-13 conformance.
+or obtain user approval or parse an undefined WRPAC association encoding.
+
+ISO/IEC 18013-5 proximity presentation is out of scope for now. This includes
+`euWrprc` in the `ItemsRequest.requestInfo` of each document request.
+Remote OpenID4VP uses the WRPAC chain in the signed Request Object's `x5c`
+header and the WRPRC in `verifier_info`, including when the wallet presents an
+`mso_mdoc` credential.
 
 ### Raidiam relying-party registration certificates
 
@@ -571,6 +583,16 @@ Sources: [CS-07](./core/cs-07-credential-presentation-dc-api-updated.md),
 [verifier implementation plan](./cs07-dc-api-verifier-implementation-plan.md),
 [verifier API integration guide](./cs07-dc-api-verifier-api.md).
 
+### CS-03 test approval credential
+
+The [mock SD-JWT VC](qes-approval-test-credential.md) `urn:webuild:itb:test:qes-approval:1` is issued for test
+QES approval. Its holder may produce the CSC KB-JWT claim
+`org.cloudsignatureconsortium.dm.1.qesApproval` for a `qesApprovalRequest`.
+The ordinary X.509 transaction request endpoint now queries this credential
+and uses the CSC qes-approval type. `signatureTestSuite.yml` includes its
+issuance prerequisite and VP-004 request. This fixture simulates a QTSP account
+and does not perform QTSP signature activation or claim qualified status.
+
 ### CS-03 Remote Qualified Signing Compatibility
 
 - CS-03 routes use `CONFIG.CS03_DEFAULT_RESPONSE_MODE` (`direct_post`),
@@ -622,6 +644,11 @@ Sources: [SD-JWT key-binding fixes](./sd-jwt-key-binding-interop.md),
   `https://webuildconsortium.eu/sca/sca-card-dpc/1.0`. The URN
   `urn:eudi:sca:payment:1` is only the payment `transaction_data.type` and
   payload schema id, not a credential `vct`.
+- Wallet request validation accepts signed, unencrypted SCA Request Objects
+  retrieved with GET (including the default method) or POST. CS-12 §7.3(9)
+  requires support for both encrypted and unencrypted requests; §7.4(2)
+  recommends RP encryption and requires POST retrieval only when encryption
+  is used. The reference verifier continues to choose POST plus encryption.
 - `/ts12/payment/request` asks for exactly one of those VCTs (default
   `sca-iban`) and always uses `request_uri_method=post`. `include_pid=true`
   also requests `urn:eu.europa.ec.eudi:pid:1` with the same PID Rulebook
@@ -804,27 +831,33 @@ Section 3.6 and Section 4.2.
   metadata discovery uses the stored session, including the `credential_issuer`
   binding and access-certificate check described under Credential Issuer
   Metadata Discovery. With
-  `trustFramework=true`, the wallet checks the credential issuer's role-specific
-  LoTE anchor before storing an SD-JWT/JWT credential. A trust-enabled JWT VC
-  must have its signature verified by the same presented `x5c` certificate
-  used as LoTE evidence; JWKS/DID verification alone cannot bind an unrelated
-  certificate. Compatibility-mode decode-only JWT VC fallback is never trust
-  evidence. Conventional JWT VC
-  `vc.type`/`credential_type` is carried into registrar scope evaluation. The
-  wallet checks an X.509
-  verifier's WRPAC plus WRPRC before disclosing a presentation. The WRPRC is
-  read from `verifier_info.registration_cert` first, then from the configured
-  TS5 Registrar URL (`WALLET_TRUST_REGISTRAR_URL`) using the WRPAC entity ID.
-  DID verifier identities remain outside this pilot enforcement path and are
-  logged as not applicable. Credential type-to-provider-role entries in
-  `wallet-client/data/trust-role-map.json` are routing hints, not an
-  authorization registry: when a VCT/doctype is not mapped, the wallet tries
-  the issuer-provider LoTE roles and accepts a trusted listed issuer. Likewise,
-  an authenticated WRPRC with no declared credential/claim scope is accepted.
-  Both cases persist and session-log `TRUST_SCOPE_NOT_DECLARED`; an explicit
-  registrar scope remains enforced. This is intentional for the pilot test
-  infrastructure and must be replaced by signed TL/registrar scope before a
-  production trust decision.
+  `trustFramework=true`, wallet and verifier credential gates share a local,
+  versioned [rulebook resolver](./rulebook-trust-resolution.md). It identifies
+  exact types or integrity-checked VCT `extends` chains and normalizes the
+  verified credential's legal category. PID, QEAA and public EAA use only the
+  selected category's list; recognized policies cannot fall back to another
+  provider role. Locally recognized non-qualified EAAs with a verified issuer
+  signature may be stored in either trust mode without checking trust roots:
+  the wallet records `accepted: true`, `trusted: false`, `state: "not_checked"`
+  and issuer authorization as not checked. SCA-User SD-JWT presentations can
+  instead pass the verifier's VCT-referenced JWKS strategy, using an explicit
+  local issuer/VCT/RP/anchor/key-thumbprint registration. The shipped registry
+  is empty; discovery alone never authorizes an issuer. Other non-qualified
+  policies and unsupported formats still reject at the verifier. See the
+  [JWKS configuration and binding rules](./rulebook-trust-resolution.md#sca-user-verifier-jwks-strategy).
+  Decode-only JWT VC fallback
+  cannot enable this exception. List-based credentials still require the same
+  presented certificate to verify the signature. Issuer metadata WRPAC/WRPRC,
+  status and holder-binding checks retain their existing behavior.
+  The wallet checks an X.509 verifier's WRPAC plus WRPRC before disclosure;
+  registration is read from `verifier_info.registration_cert` first, then the
+  configured TS5 Registrar URL (`WALLET_TRUST_REGISTRAR_URL`). DID verifier
+  identities remain outside this pilot enforcement path.
+  For unmapped types, the wallet retains listed-issuer role discovery without
+  granting the non-qualified exception. An authenticated WRPRC without declared
+  credential/claim scope remains accepted for pilot interoperability, with
+  `TRUST_SCOPE_NOT_DECLARED`; explicit scope remains enforced. The previous
+  `wallet-client/data/trust-role-map.json` is no longer runtime configuration.
 - Production/conformance hardening still needs trusted Wallet Provider material
   beyond issuance-time Status List bit evaluation; keep any self-contained-key
   fallback development-only when that work lands.
@@ -1060,3 +1093,10 @@ unresolved. The wallet continues presentation and records a warning in the walle
 session logs that audience binding was skipped and not validated; the verifier
 still enforces credential audience membership. See the
 [draft CS-12 clarification issue](issues/cs12-sca-user-rp-url-binding.md).
+
+### Mock PID domain-specific issuance
+
+The PID catalogue scenario uses the existing `/offer-code-sd-jwt` endpoint with
+configuration and VCT `urn:eudi:pid:1`, format `dc+sd-jwt`, and X.509 signing.
+The companion Java catalogue registers `pid-test-suite` under PID v1.0.
+See [mock PID issuance](./mock-pid-issuance.md) for the offer, scope and checks.

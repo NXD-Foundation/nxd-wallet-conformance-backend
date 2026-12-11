@@ -659,6 +659,9 @@ export async function handleCredentialGenerationBasedOnFormat(
     case "VerifiableFerryBoardingPassCredentialSDJWT":
       credPayload = await getFerryBoardingPassSDJWTData();
       break;
+    case "urn:webuild:itb:test:qes-approval:1":
+      credPayload = { claims: { credentialId: "itb-test-signing-account-01" }, disclosureFrame: { _sd: ["credentialId"] } };
+      break;
     case "MicroCredential":
     case "https://webuildconsortium.eu/credentials/microcredential/1.0":
       credPayload = getMicroCredentialSDJWTData();
@@ -1524,6 +1527,9 @@ export async function handleCredentialGenerationBasedOnFormatDeferred(
     case "ferryBoardingPassCredential":
     case "VerifiableFerryBoardingPassCredentialSDJWT":
       credPayload = await getFerryBoardingPassSDJWTData();
+      break;
+    case "urn:webuild:itb:test:qes-approval:1":
+      credPayload = { claims: { credentialId: "itb-test-signing-account-01" }, disclosureFrame: { _sd: ["credentialId"] } };
       break;
     case "MicroCredential":
     case "https://webuildconsortium.eu/credentials/microcredential/1.0":

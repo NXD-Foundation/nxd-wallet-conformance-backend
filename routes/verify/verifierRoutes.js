@@ -827,6 +827,7 @@ verifierRouter.post("/direct_post/:id", async (req, res) => {
         if (isTrustFrameworkSession(vpSession)) {
           const trustDecision = await checkVerifierCredentialTrust({
             session: vpSession,
+            payload: mdocResult.claims,
             certificatePem: mdocResult.issuerCertificate?.certificatePem,
             certificateChain: mdocResult.issuerCertificate?.certificateChain,
             format: "mso_mdoc",

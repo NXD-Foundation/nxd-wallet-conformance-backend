@@ -145,15 +145,33 @@ describe("wallet-client ts12Presentation", () => {
     expect(claims.transaction_data_hashes_alg).to.equal("sha-256");
   });
 
-  it("rejects unencrypted or GET SCA request delivery", () => {
+  describe("SCA Request Object delivery", () => {
     const payload = {
       transaction_data: [encodeTs12TransactionData(buildTs12PaymentTransactionData({ transaction_id: "tx-6" }))],
     };
-    expect(() => assertTs12RequestDelivery({ method: "get", encrypted: true, payload }))
-      .to.throw(/request_uri_method=post/);
-    expect(() => assertTs12RequestDelivery({ method: "post", encrypted: false, payload }))
-      .to.throw(/must be encrypted/);
-    expect(() => assertTs12RequestDelivery({ method: "post", encrypted: true, payload })).to.not.throw();
+
+    for (const method of ["get", "post", undefined]) {
+      it(`accepts unencrypted SCA requests with ${method || "default GET"} retrieval`, () => {
+        expect(() => assertTs12RequestDelivery({ method, encrypted: false, payload })).to.not.throw();
+      });
+    }
+
+    it("still requires POST when the SCA Request Object is encrypted", () => {
+      expect(() => assertTs12RequestDelivery({ method: "get", encrypted: true, payload }))
+        .to.throw(/request_uri_method=post/);
+      expect(() => assertTs12RequestDelivery({ method: "post", encrypted: true, payload })).to.not.throw();
+    });
+
+    it("leaves requests without transaction data to normal CS-02 validation", () => {
+      for (const payload of [undefined, {}]) {
+        expect(() => assertTs12RequestDelivery({ method: "get", encrypted: true, payload })).to.not.throw();
+      }
+    });
+
+    it("does not impose SCA delivery requirements on other transaction types", () => {
+      const otherPayload = { transaction_data: [Buffer.from(JSON.stringify({ type: "qes_authorization" })).toString("base64url")] };
+      expect(() => assertTs12RequestDelivery({ method: "get", encrypted: true, payload: otherPayload })).to.not.throw();
+    });
   });
 
   it("rejects combined SCA DCQL but accepts and logs unresolved sca-user audience binding", () => {

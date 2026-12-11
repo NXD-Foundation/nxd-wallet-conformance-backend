@@ -534,6 +534,23 @@ describe("CS-02 verifier response validation (Phase 4)", () => {
       };
     }
 
+    it("rejects a signed non-qualified SCA-User presentation without a local issuer registration", async () => {
+      const keys = await keyMaterial();
+      const vct = "https://webuildconsortium.eu/sca/sca-user/1.0";
+      const sdJwt = await buildSdJwtPresentation({ ...keys, issuerPayload: { vct, attestation_legal_category: "non-qualified-EAA" } });
+      let caught;
+      try {
+        await validateCs02SdJwtPresentation({ sdJwt, sessionNonce: "nonce-1", clientId: "x509_san_dns:verifier.example",
+          credQuery: { id: "sca", format: "dc+sd-jwt", meta: { vct_values: [vct] }, claims: [{ path: ["family_name"] }] },
+          context: { session: { trustPolicy: { mode: "webuild", profile: "webuild-wp4-pilot" } } },
+          options: { strict: true, issuerVerificationJwk: keys.issuerPublicJwk },
+        });
+      } catch (error) { caught = error; }
+      expect(caught).to.be.instanceOf(Cs02VerifierResponseError);
+      expect(caught.trustDecision?.reasonCode).to.equal("RULEBOOK_ISSUER_NOT_AUTHORIZED");
+      expect(caught.trustDecision?.evidence.issuerAuthorization).to.equal("not_checked");
+    });
+
     it("accepts a valid issuer signature and matching cnf.jwk when local issuer key material is available", async () => {
       const keys = await keyMaterial();
       const sdJwt = await buildSdJwtPresentation(keys);

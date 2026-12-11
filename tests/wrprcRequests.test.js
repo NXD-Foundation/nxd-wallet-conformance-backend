@@ -113,14 +113,15 @@ describe('WRPRC signed presentation request integration', function () {
     expect(again.status).to.equal(200);
     expect(decodeProtectedHeader(again.text).x5c).to.deep.equal(decodeProtectedHeader(first.text).x5c);
   });
-  it('includes the registrar dataset in a trust-disabled CS-07 signed descriptor without opening quarantine', async () => {
+  it('trust-disabled CS-07 uses the EUDI P12 and does not open a quarantined WRPRC', async () => {
     await quarantineScenario();
     const res = await request(app).post('/vp/dc-api/request').set('Origin', 'https://dev-i4mlab.aegean.gr')
       .send({ sessionId: 'registrar-dc-api', profile: 'pid-basic' });
     expect(res.status, JSON.stringify(res.body)).to.equal(200);
-    const payload = await verifyJar(res.body.request.data.request);
-    expect(payload.verifier_info.map(entry => entry.format)).to.deep.equal(['registrar_dataset']);
-    expect(payload.verifier_info[0].data.intendedUseIdentifier).to.equal('use-pid-basic');
+    const token = res.body.request.data.request;
+    const payload = await verifyJar(token, true);
+    expect(payload).not.to.have.property('verifier_info');
+    expect(decodeProtectedHeader(token).x5c).to.deep.equal([loadVerifierP12().certChain[0]]);
   });
   it('still rejects trust-enabled requests with quarantined WRPRCs', async () => {
     await quarantineScenario();

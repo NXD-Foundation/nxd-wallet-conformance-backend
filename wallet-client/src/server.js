@@ -2068,7 +2068,7 @@ async function validateAndStoreCredential({ configurationId, credential, issuerM
       const verified = await validateSdJwt({ sdJwt: token, issuerMeta, configurationId, expectedCNonce: metadata?.c_nonce, authorizationServerMeta: authorizationServerMeta || issuerMeta._authorizationServerMeta }, logSessionId);
       await validateCs02CredentialStatusList(token, { strictMissingStatus: false, verificationJwk: verified.verificationJwk });
       const scopeEvidence = await resolveIssuerScopeEvidence({ sessionId: logSessionId, issuerMetadata: issuerMeta });
-      await enforceIssuedCredentialTrust({ sessionId: logSessionId, payload: verified.payload, header: verified.header, format: detectedFormat, vct: verified.payload?.vct, doctype: detectedDoctype, scopeEvidence, trustEvidenceBound: verified.x5cSignatureVerified });
+      await enforceIssuedCredentialTrust({ sessionId: logSessionId, payload: verified.payload, header: verified.header, format: detectedFormat, vct: verified.payload?.vct, doctype: detectedDoctype, scopeEvidence, credentialSignatureVerified: verified.signatureVerified, trustEvidenceBound: verified.x5cSignatureVerified });
     } else if (typeof token === 'string' && token.split('.').length >= 3) {
       if (!detectedFormat) detectedFormat = "jwt_vc_json";
       console.log("[validate] detected JWT VC format (3+ parts)"); 
@@ -2083,7 +2083,7 @@ async function validateAndStoreCredential({ configurationId, credential, issuerM
         vct: credentialTypeFromJwtVcPayload(verified.payload),
         doctype: detectedDoctype,
         scopeEvidence,
-        trustEvidenceBound: verified.x5cSignatureVerified,
+        credentialSignatureVerified: verified.signatureVerified, trustEvidenceBound: verified.x5cSignatureVerified,
       });
     } else if (typeof token === 'string') {
       if (!detectedFormat) detectedFormat = "mso_mdoc";
@@ -2133,12 +2133,13 @@ async function validateAndStoreCredential({ configurationId, credential, issuerM
       }
       await enforceIssuedCredentialTrust({
         sessionId: logSessionId,
-        payload: null,
+        payload: { ...mdocResult.claims, claimsByNamespace: mdocResult.claimsByNamespace },
         header: null,
         format: detectedFormat,
         vct: credentialConfig.vct || null,
         doctype: detectedDoctype,
         issuerCertificateEvidence: mdocResult.issuerCertificate,
+        credentialSignatureVerified: mdocResult.issuerSignatureVerified === true,
         trustEvidenceBound: mdocResult.issuerSignatureVerified === true,
       });
       if (process.env.WALLET_MDL_STRICT === "true" && mdocResult.issuerSignatureVerified !== true) {
@@ -2456,7 +2457,7 @@ async function validateSdJwt({ sdJwt, issuerMeta, configurationId, expectedCNonc
     configurationId,
     formatHint: "sd-jwt"
   });
-  return { payload: decoded.jwt.payload, header: hdr, x5cSignatureVerified, verificationJwk: issuerVerificationJwk };
+  return { payload: decoded.jwt.payload, header: hdr, signatureVerified, x5cSignatureVerified, verificationJwk: issuerVerificationJwk };
 }
 
 async function validateJwtVc({ jwtVc, issuerMeta, apiBase, configurationId, publicJwk }, logSessionId) {

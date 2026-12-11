@@ -244,6 +244,7 @@ export async function verifyReceivedMdlToken(vpTokenBase64, options = {}, docume
       version: deviceResponse.version,
       status: deviceResponse.status,
       claims,
+      claimsByNamespace: extractMdocClaimsByNamespace(vpTokenBase64, { fallbackDocType: document.docType }).claimsByNamespace,
       issuerCertificate: verifiedIssuerEvidence || extractMdocIssuerCertificate(vpTokenBase64),
       ...(verifiedIssuerEvidence ? { issuerSignatureVerified: true } : {}),
     };

@@ -1,3 +1,4 @@
+import { defaultRulebookResolver } from '../trust/rulebookResolver.js';
 /**
  * WE BUILD CS-02 verifier-side presentation response validation.
  */
@@ -733,6 +734,15 @@ export function validateCs02KeyBindingJwtClaims({
       if (kbPayload.transaction_data_hashes_alg !== "sha-256" || !Array.isArray(kbPayload.transaction_data_hashes)) {
         throw new Cs02VerifierResponseError("Key Binding JWT is missing transaction_data_hashes", "invalid_key_binding_jwt");
       }
+      for (const entry of transactionData) {
+        const transaction = JSON.parse(Buffer.from(entry, "base64url").toString("utf8"));
+        if (transaction.type === "https://cloudsignatureconsortium.org/2025/qes-approval") {
+          const approval = createHash("sha256").update(entry, "utf8").digest("base64");
+          if (kbPayload["org.cloudsignatureconsortium.dm.1.qesApproval"] !== approval) {
+            throw new Cs02VerifierResponseError("Missing or invalid qesApproval binding", "invalid_key_binding_jwt");
+          }
+        }
+      }
       const expected = transactionData.map(computeTransactionDataHash);
       if (expected.length !== kbPayload.transaction_data_hashes.length ||
           expected.some((hash, index) => hash !== kbPayload.transaction_data_hashes[index])) {
@@ -981,6 +991,28 @@ async function resolveIssuerVerificationKey({ header, payload, context = {}, opt
   return null;
 }
 
+async function resolveRulebookIssuerTrust({ issuerJwt, payload, header, context, options }) {
+  if (!isTrustFrameworkSession(context.session)) return null;
+  const rulebookResolver = context.rulebookResolver || defaultRulebookResolver;
+  let rulebook;
+  try { rulebook = await rulebookResolver.resolve({ vct: payload.vct, payload, format: "dc+sd-jwt" }); }
+  catch (error) {
+    throw credentialTrustError({ trusted: false, accepted: false, reasonCode: error.code || "RULEBOOK_RESOLUTION_FAILED", evidence: { error: error.message } });
+  }
+  if (rulebook?.mechanism !== "vct-jwks") return null;
+  const decision = await checkVerifierCredentialTrust({ session: context.session, payload, header,
+    format: "dc+sd-jwt", vct: payload.vct, credentialJwt: issuerJwt, rulebookResolver,
+    rpUrl: context.session.ts12_rp_url || (context.env || options.env || process.env).RP_URL });
+  if (!trustDecisionAccepted(decision)) throw credentialTrustError(decision);
+  return decision;
+}
+
+function credentialTrustError(decision) {
+  const error = new Cs02VerifierResponseError(`Credential issuer trust rejected: ${decision?.reasonCode || "TRUST_EVALUATION_INDETERMINATE"}`, "invalid_credential");
+  error.trustDecision = decision;
+  return error;
+}
+
 export async function validateCs02SdJwtIssuerAuthenticity({
   sdJwt,
   credQuery,
@@ -1002,7 +1034,10 @@ export async function validateCs02SdJwtIssuerAuthenticity({
   }
 
   const issuerPayload = decodeJwt(issuerJwt);
-  const verificationKey = await resolveIssuerVerificationKey({ header, payload: issuerPayload, context, options });
+  const rulebookTrust = await resolveRulebookIssuerTrust({ issuerJwt, payload: issuerPayload, header, context, options });
+  const verificationKey = rulebookTrust
+    ? await importJWK(rulebookTrust.evidence.verificationJwk, header.alg)
+    : await resolveIssuerVerificationKey({ header, payload: issuerPayload, context, options });
   let issuerSignature = {
     verified: false,
     enforced: false,
@@ -1065,6 +1100,7 @@ export async function validateCs02SdJwtIssuerAuthenticity({
     disclosedClaimNames: Object.keys(parsedClaims.disclosureKeymap || {}),
     issuerSignature,
     verificationJwk,
+    ...(rulebookTrust ? { rulebookTrust } : {}),
   };
 }
 
@@ -1136,21 +1172,19 @@ export async function validateCs02SdJwtPresentation({
   const issuerTrust = await validateCs02IssuerTrust(issuerPayload?.iss, trustPolicyOptions);
   let credentialTrust = null;
   if (isTrustFrameworkSession(context.session)) {
-    credentialTrust = await checkVerifierCredentialTrust({
+    credentialTrust = issuerAuthenticity.rulebookTrust || await checkVerifierCredentialTrust({
       session: context.session,
       payload: issuerPayload,
       header: issuerAuthenticity.header,
       format: credQuery?.format || "dc+sd-jwt",
       vct: issuerPayload?.vct,
+      credentialSignatureVerified: issuerAuthenticity.issuerSignature.verified === true,
+      credentialJwt: parseSdJwtPresentation(sdJwt).issuerJwt,
+      rulebookResolver: context.rulebookResolver || defaultRulebookResolver,
       operation: "verify-credential",
     });
     if (!trustDecisionAccepted(credentialTrust)) {
-      const trustError = new Cs02VerifierResponseError(
-        `Credential issuer trust rejected: ${credentialTrust?.reasonCode || "TRUST_EVALUATION_INDETERMINATE"}`,
-        "invalid_credential",
-      );
-      trustError.trustDecision = credentialTrust;
-      throw trustError;
+      throw credentialTrustError(credentialTrust);
     }
   }
   if (context.skipCredentialStatus && !issuerAuthenticity.issuerSignature.verified) {
@@ -1231,6 +1265,7 @@ export async function validateCs02SdJwtEntriesInVpToken(
         if (isTrustFrameworkSession(verificationContext.session)) {
           credentialTrust = await checkVerifierCredentialTrust({
             session: verificationContext.session,
+            payload: { claimsByNamespace: mdocResult?.claimsByNamespace },
             certificatePem: mdocResult?.issuerCertificate?.certificatePem,
             certificateChain: mdocResult?.issuerCertificate?.certificateChain,
             format: MDOC_FORMAT,
@@ -1357,6 +1392,7 @@ export function validateCs02MdocPresentation({ presentation, credQuery } = {}) {
     ok: true,
     doctype: actualDocType,
     issuerCertificate: extractMdocIssuerCertificate(presentation),
+    claimsByNamespace: extractMdocClaimsByNamespace(presentation, { fallbackDocType: actualDocType }).claimsByNamespace,
   };
 }
 

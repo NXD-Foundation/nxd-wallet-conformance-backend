@@ -2,6 +2,7 @@ import { expect } from "chai";
 import * as jose from "jose";
 import { encode } from "cbor-x";
 import { buildVpRequestJWT } from "../utils/cryptoUtils.js";
+import { Cs02VerifierRequestError } from "../utils/cs02VerifierRequest.js";
 import { DEFAULT_DCQL_QUERY } from "../utils/routeUtils.js";
 import { buildStrictCs02ClientMetadata, selectCs02VerifierEncryptionJwk } from "../utils/cs02TrustPolicy.js";
 import {
@@ -44,36 +45,37 @@ describe("CS-02 successful flow matrix", () => {
     )).to.equal(null);
   });
 
-  it("generates a strict DID:jwk direct_post.jwt authorization request", async () => {
+  it("rejects a strict DID:jwk authorization request because decentralized_identifier is compatibility-only", async () => {
     const { publicKey } = await jose.generateKeyPair("ES256");
     const jwk = await jose.exportJWK(publicKey);
     const encoded = Buffer.from(JSON.stringify(jwk)).toString("base64url");
     const clientId = `decentralized_identifier:did:jwk:${encoded}`;
-    const request = await buildVpRequestJWT(
-      clientId,
-      "https://verifier.example/response",
-      null,
-      null,
-      { client_name: "Matrix verifier" },
-      `did:jwk:${encoded}#0`,
-      "https://verifier.example",
-      "vp_token",
-      "matrix-nonce",
-      DEFAULT_DCQL_QUERY,
-      null,
-      "direct_post.jwt",
-      undefined,
-      undefined,
-      null,
-      null,
-      "matrix-state",
-      "ES256",
-    );
-    const payload = jose.decodeJwt(request);
-    expect(payload.client_id).to.equal(clientId);
-    expect(payload.response_mode).to.equal("direct_post.jwt");
-    expect(payload.state).to.equal("matrix-state");
-    expect(payload.nonce).to.equal("matrix-nonce");
+    try {
+      await buildVpRequestJWT(
+        clientId,
+        "https://verifier.example/response",
+        null,
+        null,
+        { client_name: "Matrix verifier" },
+        `did:jwk:${encoded}#0`,
+        "https://verifier.example",
+        "vp_token",
+        "matrix-nonce",
+        DEFAULT_DCQL_QUERY,
+        null,
+        "direct_post.jwt",
+        undefined,
+        undefined,
+        null,
+        null,
+        "matrix-state",
+        "ES256",
+      );
+      expect.fail("strict CS-02 must reject decentralized_identifier");
+    } catch (error) {
+      expect(error).to.be.instanceOf(Cs02VerifierRequestError);
+      expect(error.message).to.include('Unsupported CS-02 client identifier scheme "decentralized_identifier"');
+    }
   });
 
   it("accepts a successful multi-credential DCQL response", () => {
@@ -119,38 +121,32 @@ describe("CS-02 successful flow matrix", () => {
     })).to.deep.include({ ok: true });
   });
 
-  it("generates the strict X.509 SD-JWT direct_post request shape", async function () {
-    let request;
+  it("rejects a strict X.509 SD-JWT request that still uses x509_san_dns", async () => {
     try {
-      request = await buildVpRequestJWT(
-      "x509_san_dns:verifier.example",
-      "https://verifier.example/response",
-      null,
-      null,
-      { client_name: "X509 matrix verifier" },
-      null,
-      "https://verifier.example",
-      "vp_token",
-      "x509-nonce",
-      DEFAULT_DCQL_QUERY,
-      null,
-      "direct_post",
-      undefined,
-      undefined,
-      null,
-      null,
-      "x509-state",
+      await buildVpRequestJWT(
+        "x509_san_dns:verifier.example",
+        "https://verifier.example/response",
+        null,
+        null,
+        { client_name: "X509 matrix verifier" },
+        null,
+        "https://verifier.example",
+        "vp_token",
+        "x509-nonce",
+        DEFAULT_DCQL_QUERY,
+        null,
+        "direct_post",
+        undefined,
+        undefined,
+        null,
+        null,
+        "x509-state",
         "ES256",
       );
+      expect.fail("strict CS-02 must reject x509_san_dns");
     } catch (error) {
-      if (/spawnSync.*EPERM|Failed to extract cert\/key/.test(String(error?.message))) return this.skip();
-      throw error;
+      expect(error).to.be.instanceOf(Cs02VerifierRequestError);
+      expect(error.message).to.include('Unsupported CS-02 client identifier scheme "x509_san_dns"');
     }
-    const payload = jose.decodeJwt(request);
-    expect(payload.client_id).to.equal("x509_san_dns:verifier.example");
-    expect(payload.response_mode).to.equal("direct_post");
-    expect(payload.nonce).to.equal("x509-nonce");
-    expect(payload.state).to.equal("x509-state");
-    expect(payload.dcql_query).to.deep.equal(DEFAULT_DCQL_QUERY);
   });
 });

@@ -357,6 +357,7 @@ describe('Shared Issuance Flows', function () {
           redirect_uri: 'https://wallet.example/callback',
           code_challenge: 'challenge-value',
           code_challenge_method: 'S256',
+          state: 'wallet-par-state',
           ...body,
         });
       };
@@ -414,6 +415,7 @@ describe('Shared Issuance Flows', function () {
           redirect_uri: 'https://wallet.example/callback',
           code_challenge: 'challenge-value',
           code_challenge_method: 'S256',
+          state: 'wallet-par-state',
         });
 
       expect(response.status, JSON.stringify(response.body)).to.equal(400);
@@ -460,6 +462,7 @@ describe('Shared Issuance Flows', function () {
           redirect_uri: 'https://wallet.example/callback',
           code_challenge: 'challenge-value',
           code_challenge_method: 'S256',
+          state: 'wallet-par-state',
           dpop_jkt: 'thumbprint-of-a-different-key',
         })
         .expect(400);

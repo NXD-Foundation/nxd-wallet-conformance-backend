@@ -1,0 +1,187 @@
+{
+  "schemaVersion": 1,
+  "policySetVersion": "2026-12-10.2",
+  "catalogueCommit": "a18e79f825c0974634c202fa29830c18774cd48e",
+  "policies": [
+    {
+      "id": "legacy-pid-provider",
+      "version": "1",
+      "types": [
+        "urn:eu.europa.ec.eudi:pid:1",
+        "urn:eudi:pid:1",
+        "urn:eudi:pid:lsp:1",
+        "urn:eu.europa.ec.eudi:pid:1:mso_mdoc",
+        "urn:eudi:pid:lsp:1:mso_mdoc",
+        "urn:eudi:pid:se:1",
+        "VerifiablePIDSDJWT",
+        "VerifiablePIDSDJWTWUA",
+        "VerifiablePIDSDJWTAttestation"
+      ],
+      "categories": [
+        "PID"
+      ],
+      "fixedCategory": "PID",
+      "source": "Local compatibility catalogue; carried forward from wallet-client/data/trust-role-map.json",
+      "trustMechanisms": {
+        "PID": "trusted-list"
+      }
+    },
+    {
+      "id": "legacy-pub-eaa-provider",
+      "version": "1",
+      "types": [
+        "eu.europa.ec.av.1",
+        "VerifiablePortableDocumentA1SDJWT",
+        "VerifiablePortableDocumentA2SDJWT",
+        "VerifiableePassportCredentialSDJWT",
+        "PhotoID",
+        "PCD",
+        "eu.europa.ec.eudi.photoid.1",
+        "eu.europa.ec.eudi.pcd.1",
+        "uri:eu.eudi.eucc.1"
+      ],
+      "categories": [
+        "PuB-EAA"
+      ],
+      "fixedCategory": "PuB-EAA",
+      "source": "Local compatibility catalogue; carried forward from wallet-client/data/trust-role-map.json",
+      "trustMechanisms": {
+        "PuB-EAA": "trusted-list"
+      }
+    },
+    {
+      "id": "legacy-eaa-provider",
+      "version": "1",
+      "types": [
+        "VerifiableStudentIDSDJWT",
+        "VerifiableFerryBoardingPassCredentialSDJWT",
+        "VerifiableReceipt",
+        "LoyaltyCard",
+        "VerifiablevReceiptSDJWT"
+      ],
+      "categories": [
+        "non-qualified-EAA"
+      ],
+      "fixedCategory": "non-qualified-EAA",
+      "walletNonQualified": "store-unchecked",
+      "source": "Local compatibility catalogue; carried forward from wallet-client/data/trust-role-map.json",
+      "trustMechanisms": {
+        "non-qualified-EAA": "rulebook-anchor-unavailable"
+      }
+    },
+    {
+      "id": "sca-user",
+      "version": "a18e79f-2",
+      "types": [
+        "https://webuildconsortium.eu/sca/sca-user/1.0",
+        "eu.webuildconsortium.sca.user.1"
+      ],
+      "categories": [
+        "non-qualified-EAA"
+      ],
+      "walletNonQualified": "store-unchecked",
+      "source": "https://github.com/webuild-consortium/webuild-attestation-rulebooks-catalog/blob/a18e79f825c0974634c202fa29830c18774cd48e/rulebooks/rb-sca-user/README.md",
+      "fixedCategory": "non-qualified-EAA",
+      "trustMechanisms": {
+        "non-qualified-EAA": "vct-jwks"
+      },
+      "categoryPaths": [
+        [
+          "claimsByNamespace",
+          "eu.webuildconsortium.sca.user.1",
+          "attestation_legal_category"
+        ]
+      ],
+      "verifierJwks": {
+        "metadataPath": [
+          "trust_anchor_url"
+        ],
+        "twoParty": true
+      }
+    },
+    {
+      "id": "sca-iban",
+      "version": "a18e79f-1",
+      "types": [
+        "https://webuildconsortium.eu/sca/sca-iban/1.0",
+        "eu.webuildconsortium.sca.iban.1"
+      ],
+      "categories": [
+        "QEAA",
+        "PuB-EAA",
+        "non-qualified-EAA"
+      ],
+      "walletNonQualified": "store-unchecked",
+      "source": "https://github.com/webuild-consortium/webuild-attestation-rulebooks-catalog/blob/a18e79f825c0974634c202fa29830c18774cd48e/rulebooks/rb-sca-iban/README.md",
+      "trustMechanisms": {
+        "QEAA": "trusted-list",
+        "PuB-EAA": "trusted-list",
+        "non-qualified-EAA": "rulebook-anchor-unavailable"
+      },
+      "categoryPaths": [
+        [
+          "claimsByNamespace",
+          "eu.webuildconsortium.sca.iban.1",
+          "attestation_legal_category"
+        ]
+      ]
+    },
+    {
+      "id": "sca-card-dpc",
+      "version": "a18e79f-1",
+      "types": [
+        "https://webuildconsortium.eu/sca/sca-card-dpc/1.0"
+      ],
+      "categories": [
+        "non-qualified-EAA"
+      ],
+      "walletNonQualified": "store-unchecked",
+      "source": "https://github.com/webuild-consortium/webuild-attestation-rulebooks-catalog/blob/a18e79f825c0974634c202fa29830c18774cd48e/rulebooks/rb-sca-card-dpc/README.md",
+      "fixedCategory": "non-qualified-EAA",
+      "trustMechanisms": {
+        "non-qualified-EAA": "rulebook-anchor-unavailable"
+      }
+    },
+    {
+      "id": "microcredential",
+      "version": "a18e79f-1",
+      "types": [
+        "https://webuildconsortium.eu/credentials/microcredential/1.0"
+      ],
+      "categories": [
+        "non-qualified-EAA"
+      ],
+      "walletNonQualified": "store-unchecked",
+      "source": "https://github.com/webuild-consortium/webuild-attestation-rulebooks-catalog/blob/a18e79f825c0974634c202fa29830c18774cd48e/rulebooks/rb-microcredential/README.md",
+      "fixedCategory": "non-qualified-EAA",
+      "trustMechanisms": {
+        "non-qualified-EAA": "rulebook-anchor-unavailable"
+      }
+    },
+    {
+      "id": "poa-pox",
+      "version": "a18e79f-1",
+      "types": [
+        "https://credentials.webuild.eu/power-of-x/v7"
+      ],
+      "categories": [
+        "QEAA",
+        "PuB-EAA",
+        "non-qualified-EAA"
+      ],
+      "walletNonQualified": "store-unchecked",
+      "source": "https://github.com/webuild-consortium/webuild-attestation-rulebooks-catalog/blob/a18e79f825c0974634c202fa29830c18774cd48e/rulebooks/rb-poa-pox/README.md",
+      "categoryPaths": [
+        [
+          "credential",
+          "legal_category"
+        ]
+      ],
+      "trustMechanisms": {
+        "QEAA": "trusted-list",
+        "PuB-EAA": "trusted-list",
+        "non-qualified-EAA": "rulebook-anchor-unavailable"
+      }
+    }
+  ]
+}

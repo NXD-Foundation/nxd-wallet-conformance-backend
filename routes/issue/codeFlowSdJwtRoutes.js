@@ -233,7 +233,8 @@ function validateAuthorizationRequest(response_type, code_challenge, authorizati
 }
 
 export function validateCs01ParRequiredParameters(request) {
-  const required = ["client_id", "scope", "code_challenge", "redirect_uri", "response_type", "state", "nonce"];
+  // CS-01 NOTE CS01_06 / issue #412: nonce is not an authorization request requirement.
+  const required = ["client_id", "scope", "code_challenge", "redirect_uri", "response_type", "state"];
   const missing = required.filter((name) => request[name] === undefined || request[name] === null || request[name] === "");
   return missing.length ? `CS-01 requires PAR parameter(s): ${missing.join(", ")}` : null;
 }

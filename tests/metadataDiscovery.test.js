@@ -26,9 +26,11 @@ import crypto from 'crypto';
 describe('OIDC4VCI V1.0 - Metadata Discovery Compliance', () => {
   let app;
   let metadataRouter;
+  let previousServerUrl;
 
   before(async () => {
     // Ensure a stable base URL for deterministic expectations in tests
+    previousServerUrl = process.env.SERVER_URL;
     process.env.SERVER_URL = 'https://issuer.example.com';
     // Import the actual metadata router
     const metadataModule = await import('../routes/metadataroutes.js');
@@ -51,6 +53,11 @@ describe('OIDC4VCI V1.0 - Metadata Discovery Compliance', () => {
     const codeFlowSdJwtModule = await import('../routes/issue/codeFlowSdJwtRoutes.js');
     const codeFlowSdJwtRouter = codeFlowSdJwtModule.default;
     app.use('/', codeFlowSdJwtRouter);
+  });
+
+  after(() => {
+    if (previousServerUrl === undefined) delete process.env.SERVER_URL;
+    else process.env.SERVER_URL = previousServerUrl;
   });
 
   describe('V1.0 Requirement: Well-Known URL Path Discovery', () => {
@@ -5238,7 +5245,7 @@ describe('OIDC4VCI V1.0 - API-backed Endpoint Validations', () => {
   });
 
   describe('PAR endpoint (/par) availability (API-backed)', () => {
-    it('POST /par should create a PAR request object with request_uri and expires_in', async () => {
+    it('POST /par rejects a request that omits the required state parameter', async () => {
       const parBody = {
         client_id: 'test-client',
         response_type: 'code',
@@ -5252,14 +5259,13 @@ describe('OIDC4VCI V1.0 - API-backed Endpoint Validations', () => {
       const res = await request(app)
         .post('/par')
         .send(parBody)
-        .expect(201);
+        .expect(400);
 
-      expect(res.body).to.have.property('request_uri');
-      expect(res.body).to.have.property('expires_in');
-      expect(res.body.expires_in).to.be.a('number');
+      expect(res.body.error).to.equal('invalid_request');
+      expect(res.body.error_description).to.include('state');
     });
 
-    it('Discovered PAR endpoint from metadata SHOULD be reachable', async () => {
+    it('Discovered PAR endpoint rejects a request that omits scope, code_challenge, and state', async () => {
       const meta = await request(app)
         .get('/.well-known/oauth-authorization-server')
         .expect(200);
@@ -5269,9 +5275,12 @@ describe('OIDC4VCI V1.0 - API-backed Endpoint Validations', () => {
       const res = await request(app)
         .post(parEndpoint.pathname)
         .send({ client_id: 'wallet', response_type: 'code', redirect_uri: 'openid4vp://' })
-        .expect(201);
+        .expect(400);
 
-      expect(res.body).to.have.property('request_uri');
+      expect(res.body.error).to.equal('invalid_request');
+      expect(res.body.error_description).to.include('scope');
+      expect(res.body.error_description).to.include('code_challenge');
+      expect(res.body.error_description).to.include('state');
     });
   });
 

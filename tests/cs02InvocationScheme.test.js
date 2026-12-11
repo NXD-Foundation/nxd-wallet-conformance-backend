@@ -8,6 +8,7 @@ import fs from "fs";
 import { X509Certificate } from "crypto";
 import { resolveCs02InvocationScheme, resolveCs02InvocationSchemeInput, createOpenId4VpRequestUrl } from "../utils/cs02VerifierRequest.js";
 import { CONFIG, generateVPRequest } from "../utils/routeUtils.js";
+import { loadVerifierP12 } from "../utils/cryptoUtils.js";
 import { getVPSession } from "../services/cacheServiceRedis.js";
 import { setTrustResolverForTests, clearTrustResolverForTests } from "../utils/trustFrameworkPolicy.js";
 import x509Router from "../routes/verify/x509Routes.js";
@@ -88,9 +89,7 @@ describe("CS-02 parametric invocation scheme", () => {
       expect(payload.client_id).to.match(/^x509_hash:/);
       expect(payload.state).to.equal((await getVPSession(id)).state);
       expect(payload.response_mode).to.equal("direct_post.jwt");
-      expect(payload.verifier_info.map(entry => entry.format)).to.deep.equal(["registrar_dataset"]);
-      expect(payload.verifier_info[0].data.identifier).to.equal("VATEL-090264862");
-      expect(payload.verifier_info[0].data.intendedUseIdentifier).to.be.a("string").and.not.equal("");
+      expect(payload, "ordinary EUDI CS-02 requests omit Raidiam verifier_info").to.not.have.property("verifier_info");
       if (method === "post") expect(payload.wallet_nonce).to.equal("wallet-nonce");
     });
   }
@@ -185,22 +184,17 @@ describe("CS-02 parametric invocation scheme", () => {
       { VERIFIER_CS02_COMPATIBILITY: "true" })).hostname).to.equal("present");
   });
 
-  it("signs retrieved x509 verifier requests with the Raidiam WRPAC", async () => {
+  it("signs ordinary x509 verifier requests with the EUDI P12 leaf", async () => {
     const id = sessionId();
     const generated = await request(app).get("/x509/generateVPRequestDCQL").query({ sessionId: id }).expect(200);
     const uri = new URL(generated.body.deepLink);
     const jar = await request(app).get(new URL(uri.searchParams.get("request_uri")).pathname).expect(200);
     const header = decodeProtectedHeader(jar.text);
-    const wrpac = new X509Certificate(fs.readFileSync("certs/raidiam/uAaqzBHXMTOW0maXduvtPyAgFWY2RppjzxH5ucvky7U.pem"));
-    const leaf = new X509Certificate(Buffer.from(header.x5c[0], "base64"));
-    const issuingCa = new X509Certificate(fs.readFileSync("certs/raidiam/eudi-sandbox-issuing-ca-g1.pem"));
+    const eudiLeaf = loadVerifierP12().certChain[0];
     expect(header.alg).to.equal("ES256");
-    expect(header.x5c).to.have.length(2);
-    expect(leaf.raw.equals(wrpac.raw)).to.equal(true);
-    expect(Buffer.from(header.x5c[1], "base64").equals(issuingCa.raw)).to.equal(true);
-    expect(leaf.checkIssued(issuingCa)).to.equal(true);
+    expect(header.x5c).to.deep.equal([eudiLeaf]);
     expect(decodeJwt(jar.text).client_id).to.equal(uri.searchParams.get("client_id"));
-    await jwtVerify(jar.text, await importX509(wrpac.toString(), "ES256"));
+    await jwtVerify(jar.text, await importX509(new X509Certificate(Buffer.from(eudiLeaf, "base64")).toString(), "ES256"));
   });
 
   it("selected scheme preserves CS-03 SAN identity and plaintext response mode", async () => {
@@ -223,7 +217,13 @@ describe("CS-02 parametric invocation scheme", () => {
     expect(decodeQr(generated.body.qr)).to.equal(generated.body.deepLink);
     expect((await getVPSession(id)).trustPolicy.mode).to.equal("webuild");
     const fetched = await request(app).get(`/x509/x509VPrequest/${id}`).expect(200);
-    expect(decodeProtectedHeader(fetched.text).x5c).to.have.length.greaterThan(0);
+    const header = decodeProtectedHeader(fetched.text);
+    const wrpac = new X509Certificate(fs.readFileSync("certs/raidiam/uAaqzBHXMTOW0maXduvtPyAgFWY2RppjzxH5ucvky7U.pem"));
+    const issuingCa = new X509Certificate(fs.readFileSync("certs/raidiam/eudi-sandbox-issuing-ca-g1.pem"));
+    expect(header.alg).to.equal("ES256");
+    expect(header.x5c).to.have.length(2);
+    expect(new X509Certificate(Buffer.from(header.x5c[0], "base64")).raw.equals(wrpac.raw)).to.equal(true);
+    expect(Buffer.from(header.x5c[1], "base64").equals(issuingCa.raw)).to.equal(true);
     expect(decodeJwt(fetched.text).client_id).to.equal(new URL(generated.body.deepLink).searchParams.get("client_id"));
     expect(decodeJwt(fetched.text).verifier_info[0].data.intendedUseIdentifier).to.equal("use-pid-basic");
     } finally { await fixture.cleanup(); }

@@ -1,12 +1,15 @@
 import { strict as assert } from 'node:assert';
 import sinon from 'sinon';
+import { SERVER_URL } from '../utils/routeUtils.js';
 
 describe('PAR shared Redis storage regression', () => {
-  let cache, router, sandbox;
+  let cache, router, sandbox, validateCs01ParRequiredParameters;
   before(async () => {
     process.env.ALLOW_NO_REDIS = 'true';
     cache = await import('../services/cacheServiceRedis.js');
-    router = (await import('../routes/issue/codeFlowSdJwtRoutes.js')).default;
+    const module = await import('../routes/issue/codeFlowSdJwtRoutes.js');
+    router = module.default;
+    validateCs01ParRequiredParameters = module.validateCs01ParRequiredParameters;
   });
   beforeEach(() => {
     sandbox = sinon.createSandbox();
@@ -60,7 +63,7 @@ describe('PAR shared Redis storage regression', () => {
       redirect_uri: 'https://wallet.example/oauth/callback',
       code_challenge: 'challenge', code_challenge_method: 'S256',
       scope: 'VerifiablePortableDocumentA2SDJWT',
-      nonce: 'posted-par-nonce',
+      state: 'posted-par-state', nonce: 'posted-par-nonce',
     }, headers: {}, get() { return undefined; } }, res);
     assert.equal(res.statusCode, 201);
     assert.equal(res.body.expires_in, 90);
@@ -68,6 +71,45 @@ describe('PAR shared Redis storage regression', () => {
     assert.equal(JSON.parse(write.firstCall.args[2]).client_id, 'wallet');
     assert.equal(JSON.parse(write.firstCall.args[2]).nonce, 'posted-par-nonce');
   });
+
+  const nonceOptionalPar = {
+    client_id: 'wallet', scope: 'VerifiablePortableDocumentA2SDJWT',
+    response_type: 'code', redirect_uri: 'https://wallet.example/oauth/callback',
+    code_challenge: 'challenge', code_challenge_method: 'S256', state: 'wallet-state',
+  };
+
+  it('CS-01 accepts required PAR parameters without nonce', () => {
+    assert.equal(validateCs01ParRequiredParameters(nonceOptionalPar), null);
+  });
+
+  for (const name of ['client_id', 'scope', 'code_challenge', 'redirect_uri', 'response_type', 'state']) {
+    it(`CS-01 still rejects missing ${name} when nonce is omitted`, () => {
+      const body = { ...nonceOptionalPar };
+      delete body[name];
+      assert.equal(validateCs01ParRequiredParameters(body), `CS-01 requires PAR parameter(s): ${name}`);
+    });
+  }
+
+  for (const path of ['/par', '/authorize/par']) {
+    it(`POST ${path} accepts and persists a request without optional nonce`, async () => {
+      sandbox.stub(cache.client, 'isReady').get(() => true);
+      const write = sandbox.stub(cache.client, 'setEx').resolves();
+      const handler = router.stack.find(layer => Array.isArray(layer.route?.path) && layer.route.path.includes(path)).route.stack[0].handle;
+      const res = {
+        statusCode: 200,
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.body = body; return this; },
+        getHeaders() { return {}; },
+      };
+      await handler({ body: { ...nonceOptionalPar }, headers: {}, get() { return undefined; } }, res);
+      assert.equal(res.statusCode, 201);
+      assert.equal(res.body.expires_in, 90);
+      assert.ok(res.body.request_uri);
+      const stored = JSON.parse(write.firstCall.args[2]);
+      assert.equal(stored.state, 'wallet-state');
+      assert.equal(Object.hasOwn(stored, 'nonce'), false);
+    });
+  }
 
   async function authorize() {
     const handler = router.stack.find(layer => layer.route?.path === '/authorize').route.stack[0].handle;
@@ -220,7 +262,7 @@ describe('PAR shared Redis storage regression', () => {
     assert.equal(target.pathname, '/oauth/callback');
     assert.ok(target.searchParams.get('code'));
     assert.equal(target.searchParams.get('state'), 'wallet-state');
-    assert.equal(target.searchParams.get('iss'), process.env.SERVER_URL || 'http://localhost:3000');
+    assert.equal(target.searchParams.get('iss'), SERVER_URL);
     assert.doesNotMatch(res.location, /^openid4vp:/);
   });
 

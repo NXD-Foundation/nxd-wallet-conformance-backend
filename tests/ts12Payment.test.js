@@ -536,7 +536,7 @@ describe("TS12 payment validation", () => {
       },
       {
         id: "sca-user",
-        business: { masked_psu_id: "psu-*", aud: "x509_san_dns:rp.example" },
+        business: { masked_psu_id: "psu-*", aud: "https://rp.example/pay" },
       },
       {
         id: "sca-card-dpc",
@@ -570,6 +570,7 @@ describe("TS12 payment validation", () => {
         client_id: "x509_san_dns:rp.example",
         transaction_data: [encoded],
         ts12_expected_vct: expectedVct,
+        ...(entry.id === "sca-user" ? { ts12_rp_url: entry.business.aud } : {}),
       };
       const kbPayload = {
         jti: `auth-${entry.id}`,
@@ -604,6 +605,18 @@ describe("TS12 payment validation", () => {
       });
       expect(accepted.ok, entry.id).to.equal(true);
       expect(accepted.credential.vct, entry.id).to.equal(expectedVct);
+      if (entry.id === "sca-user") {
+        const unpinnedSession = { ...vpSession };
+        delete unpinnedSession.ts12_rp_url;
+        const unpinned = validateTs12PaymentPresentationResponse({
+          kbPayload,
+          extractedClaims: claimsForValidation,
+          vpSession: unpinnedSession,
+          rpClientId: entry.business.aud,
+        });
+        expect(unpinned.ok, entry.id).to.equal(false);
+        expect(unpinned.code, entry.id).to.equal("aud_mismatch");
+      }
     }
 
     const wrongType = validateTs12PresentedCredential(

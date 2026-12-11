@@ -4460,6 +4460,48 @@
           "key_attestations_required": {}
         }
       }
+    },
+    "urn:webuild:itb:test:qes-approval:1": {
+      "scope": "urn:webuild:itb:test:qes-approval:1",
+      "cryptographic_binding_methods_supported": [
+        "jwk"
+      ],
+      "credential_metadata": {
+        "display": [
+          {
+            "name": "ITB Test QES Approval",
+            "locale": "en-GB",
+            "background_color": "#12107c",
+            "text_color": "#FFFFFF"
+          }
+        ],
+        "claims": [
+          {
+            "path": [
+              "credentialId"
+            ]
+          }
+        ]
+      },
+      "credential_signing_alg_values_supported": [
+        "ES256"
+      ],
+      "format": "dc+sd-jwt",
+      "vct": "urn:webuild:itb:test:qes-approval:1",
+      "proof_types_supported": {
+        "jwt": {
+          "proof_signing_alg_values_supported": [
+            "ES256"
+          ],
+          "key_attestations_required": {}
+        },
+        "attestation": {
+          "proof_signing_alg_values_supported": [
+            "ES256"
+          ],
+          "key_attestations_required": {}
+        }
+      }
     }
   }
 }

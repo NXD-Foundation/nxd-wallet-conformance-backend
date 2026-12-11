@@ -35,6 +35,7 @@ export const CS02_COMPATIBILITY_CLIENT_ID_SCHEMES = new Set([
 ]);
 export const CS02_STRICT_CLIENT_ID_SCHEMES = new Set(["x509_hash"]);
 export const CS02_SUPPORTED_TRANSACTION_DATA_TYPES = new Set([
+  "https://cloudsignatureconsortium.org/2025/qes-approval",
   "qes_authorization",
   "payment_data",
   "https://cloudsignatureconsortium.org/2025/qes",

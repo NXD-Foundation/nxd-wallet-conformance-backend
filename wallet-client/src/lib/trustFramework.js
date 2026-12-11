@@ -1,6 +1,4 @@
-import fs from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { defaultRulebookResolver } from '../../../trust/rulebookResolver.js';
 import { X509Certificate } from "node:crypto";
 import { decodeProtectedHeader, importX509, jwtVerify } from "jose";
 import { walletRedisClient } from "./cache.js";
@@ -18,8 +16,6 @@ import { validateVerifierAttestationTrust } from "../../../utils/cs02TrustPolicy
 import { certificateFromX5c, certificatesFromX5c } from "../../../trust/crypto.js";
 import { assertQueryScope, assertRegistrarDataset, decodeRegistrationCertificate, resolveRegistrationIntendedUse, verifyWrprc } from "../../../utils/wrprc.js";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const DEFAULT_ROLE_MAP_PATH = path.join(ROOT, "data/trust-role-map.json");
 const ISSUER_PROVIDER_ROLES = [
   "pid-provider",
   "pub-eaa-provider",
@@ -27,7 +23,6 @@ const ISSUER_PROVIDER_ROLES = [
   "qeaa-provider",
   "ebwoid-provider",
 ];
-let roleMapPromise = null;
 let testSessionStorage = null;
 
 export function setWalletTrustSessionStorageForTests(storage = null) {
@@ -119,16 +114,8 @@ export async function isWalletTrustEnabled(sessionId) {
   return { session, enabled: isTrustFrameworkSession(session) };
 }
 
-async function roleMap() {
-  roleMapPromise ||= fs.readFile(process.env.WALLET_TRUST_ROLE_MAP_PATH || DEFAULT_ROLE_MAP_PATH, "utf8")
-    .then(JSON.parse)
-    .then((value) => value?.credentialTypes || {});
-  return roleMapPromise;
-}
-
-export async function resolveIssuerRole({ vct = null, doctype = null } = {}) {
-  const map = await roleMap();
-  return map[vct || doctype] || null;
+export async function resolveIssuerRole({ vct = null, doctype = null, payload = {} } = {}) {
+  return (await defaultRulebookResolver.resolve({ vct, doctype, payload }))?.role || null;
 }
 
 export function credentialTypeFromJwtVcPayload(payload = {}) {
@@ -163,49 +150,35 @@ export function x5cEvidence(header) {
   return { certificatePem: certificateFromX5c(header.x5c), certificateChain: certificatesFromX5c(header.x5c) };
 }
 
-export async function enforceIssuedCredentialTrust({ sessionId, payload, header, format, vct, doctype, scopeEvidence = null, trustEvidenceBound = true, issuerCertificateEvidence = null }) {
+export async function enforceIssuedCredentialTrust({ sessionId, payload, header, format, vct, doctype, scopeEvidence = null, trustEvidenceBound = true, credentialSignatureVerified = false, issuerCertificateEvidence = null, rulebookResolver = defaultRulebookResolver }) {
   const { session, enabled } = await isWalletTrustEnabled(sessionId);
   if (!enabled) return null;
-  if (!trustEvidenceBound) {
-    const decision = {
-      trusted: false,
-      state: "not_trusted",
-      reasonCode: "CREDENTIAL_SIGNATURE_UNVERIFIED",
-      evidence: { operation: "wallet-store-credential", format, vct, doctype, credentialSignatureVerified: false, trustEvidenceBound: false },
-    };
+  // Signature verification is separate from binding a certificate to a list.
+  // Root-unchecked storage requires an explicit signature result from the transport.
+  if (!trustEvidenceBound && credentialSignatureVerified !== true) {
+    const decision = { trusted: false, state: "not_trusted", reasonCode: "CREDENTIAL_SIGNATURE_UNVERIFIED",
+      evidence: { operation: "wallet-store-credential", format, vct, doctype, credentialSignatureVerified: false, trustEvidenceBound: false } };
     await recordWalletTrustDecision(sessionId, decision, "wallet-store-credential");
-    throw new WalletTrustError("Trust-enabled credential storage requires the presented x5c certificate to verify the issuer signature", decision);
+    throw new WalletTrustError("Trust-enabled credential storage requires a verified issuer signature", decision);
   }
   const evidence = issuerCertificateEvidence || x5cEvidence(header);
-  if (!evidence) {
-    const decision = { trusted: false, state: "not_trusted", reasonCode: "ANCHOR_MISMATCH", evidence: { operation: "wallet-store-credential", format, vct, doctype, role: null } };
-    await recordWalletTrustDecision(sessionId, decision, "wallet-store-credential");
-    throw new WalletTrustError("Credential issuer does not provide trusted role/certificate evidence", decision);
-  }
-  const mappedRole = await resolveIssuerRole({ vct, doctype });
-  // The map is only a lookup hint for this test infrastructure. It must not
-  // become an undeclared local authorization policy when the TL/Registrar has
-  // not published credential scope.
-  const candidateRoles = mappedRole
-    ? [mappedRole, ...ISSUER_PROVIDER_ROLES.filter((role) => role !== mappedRole)]
-    : ISSUER_PROVIDER_ROLES;
+  // Retain legacy provider discovery for unmapped types, but a recognized
+  // rulebook always selects its own category and never falls back to another one.
+  const candidateRoles = ISSUER_PROVIDER_ROLES;
   let decision = null;
   for (const role of candidateRoles) {
     const candidate = await checkVerifierCredentialTrust({
-      session, payload, certificatePem: evidence.certificatePem, certificateChain: evidence.certificateChain,
+      session, payload, header, certificatePem: evidence?.certificatePem, certificateChain: evidence?.certificateChain,
       format, vct, doctype, role, scopeEvidence, operation: "wallet-store-credential",
+      credentialSignatureVerified, trustEvidenceBound, rulebookResolver,
     });
     decision ||= candidate;
-    if (trustDecisionAccepted(candidate)) {
+    if (trustDecisionAccepted(candidate) || candidate.evidence?.rulebookPolicy || candidate.reasonCode?.startsWith("VCT_") || candidate.reasonCode?.startsWith("RULEBOOK_")) {
       decision = candidate;
       break;
     }
   }
-  const omission = scopeOmission({
-    scopeEvidence,
-    credentialType: vct || doctype,
-    operation: "wallet-store-credential",
-  });
+  const omission = scopeOmission({ scopeEvidence, credentialType: vct || doctype, operation: "wallet-store-credential" });
   decision = withScopeOmission(decision, omission);
   await recordWalletTrustDecision(sessionId, decision, "wallet-store-credential");
   if (!trustDecisionAccepted(decision)) throw new WalletTrustError(`Credential issuer trust rejected: ${decision?.reasonCode || "TRUST_EVALUATION_INDETERMINATE"}`, decision);

@@ -73,6 +73,7 @@ export const CS02_DEFAULT_REQUEST_MAX_LIFETIME_SEC = 300;
 export const CS02_DEFAULT_CLOCK_SKEW_SEC = 300;
 export const CS02_NONCE_PATTERN = /^[A-Za-z0-9_-]+$/;
 export const CS02_SUPPORTED_TRANSACTION_DATA_TYPES = new Set([
+  "https://cloudsignatureconsortium.org/2025/qes-approval",
   "qes_authorization",
   "payment_data",
   "https://cloudsignatureconsortium.org/2025/qes",

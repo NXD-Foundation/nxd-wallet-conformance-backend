@@ -118,6 +118,33 @@ describe("Phase 3 Wallet Provider trust policy", () => {
     expect(resolveVerifierCredentialContext({ format: "dc+sd-jwt", vct: "unknown" }).role).to.equal(null);
   });
 
+  it("requires the actual issuer JWT for JWKS authorization even when a caller reports a valid signature", async () => {
+    const resolve = sinon.stub().resolves({ trusted: true });
+    setTrustResolverForTests({ resolve });
+    const decision = await checkVerifierCredentialTrust({
+      session: { trustPolicy: { mode: "webuild", profile: "webuild-wp4-pilot" } },
+      vct: "https://webuildconsortium.eu/sca/sca-user/1.0", payload: { category: "eaa:eu:non-qualified" }, credentialSignatureVerified: true,
+    });
+    expect(decision).to.include({ accepted: false, trusted: false, reasonCode: "RULEBOOK_CREDENTIAL_REQUIRED" });
+    expect(decision.evidence).to.include({ credentialSignatureVerified: true, issuerAuthorization: "not_checked" });
+    expect(resolve.called).to.equal(false);
+  });
+
+  it("uses the SCA-IBAN instance category and does not fall back to another provider list", async () => {
+    const resolve = sinon.stub().resolves({ trusted: false, reasonCode: "ENTITY_NOT_LISTED", evidence: {} });
+    setTrustResolverForTests({ resolve });
+    const certificatePem = await fs.readFile("tests/fixtures/trust/webuild-wp4/keys/pid.crt", "utf8");
+    const decision = await checkVerifierCredentialTrust({
+      session: { trustPolicy: { mode: "webuild", profile: "webuild-wp4-pilot" } }, certificatePem,
+      vct: "https://webuildconsortium.eu/sca/sca-iban/1.0", payload: { attestation_legal_category: "QEAA" }, credentialSignatureVerified: true,
+      role: "pub-eaa-provider",
+    });
+    expect(decision.reasonCode).to.equal("ENTITY_NOT_LISTED");
+    expect(resolve.calledOnce).to.equal(true);
+    expect(resolve.firstCall.args[0].role).to.equal("qeaa-provider");
+    expect(decision.evidence.legalCategory).to.equal("QEAA");
+  });
+
   it("enforces verifier issuer trust only for an opted-in session", async () => {
     const resolve = sinon.stub().resolves({ trusted: true, state: "trusted", reasonCode: "TRUSTED", evidence: {} });
     setTrustResolverForTests({ resolve });

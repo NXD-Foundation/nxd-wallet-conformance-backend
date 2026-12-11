@@ -2229,3 +2229,20 @@ export function proofKeyMatchesAnyAttestedKey(proofPublicKeyJwk, attestationPayl
   const proof = normalized(proofPublicKeyJwk);
   return Boolean(proof && attested.some((jwk) => normalized(jwk) === proof));
 }
+
+// Dedicated mock approval credential. Its holder key authorizes test signing operations.
+export const QES_APPROVAL_DCQL_QUERY = {
+  credentials: [{ id: "qes-approval-01", format: "dc+sd-jwt",
+    meta: { vct_values: ["urn:webuild:itb:test:qes-approval:1"] } }],
+};
+
+export function createQesApprovalTransactionData() {
+  return {
+    type: "https://cloudsignatureconsortium.org/2025/qes-approval",
+    credential_ids: ["qes-approval-01"],
+    numSignatures: 1,
+    signatureQualifier: "eu_eidas_qes",
+    documentInfos: [{ label: "ITB Test Contract", hash: "sTOgwOm+474gFj0q0x1iSNspKqbcse4IeiqlDg/HWuI=", hashType: "sodr" }],
+    hashAlgorithmOID: "2.16.840.1.101.3.4.2.1",
+  };
+}

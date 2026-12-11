@@ -15,6 +15,16 @@ verifiable_presentations:
   # ----------------------------------------------------------------------------
   cs03_verification:
 
+    - id: "tc_vp_004"
+      name: "QTSP-centric QES approval"
+      description: "Present the dedicated ITB approval credential and bind qesApprovalRequest in the Key Binding JWT. Requires prior issuance."
+      method: "GET"
+      path: "/x509/generateVPRequestTransaction"
+      parameters:
+        response_mode: "direct_post.jwt"
+      credential_type: "urn:webuild:itb:test:qes-approval:1"
+
+
     - id: "SIGNATRURE-01"
       name: "CS03 Signature"
       description: "Sign mock PDF with X.509 certificate"
@@ -85,3 +95,14 @@ credential_types:
     identifier: "PhotoID"
     format: "sd-jwt"
     description: "Photo identification credential"
+credential_issuance:
+  - id: "tc_vci_qes_approval_001"
+    name: "Issue ITB test QES approval credential"
+    method: "GET"
+    path: "/vci/offer"
+    parameters:
+      flow: "pre_authorized_code"
+      tx_code_required: "false"
+      credential_type: "urn:webuild:itb:test:qes-approval:1"
+      credential_format: "sd-jwt"
+      signature_type: "x509"

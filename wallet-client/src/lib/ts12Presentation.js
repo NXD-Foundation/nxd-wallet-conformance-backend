@@ -177,16 +177,14 @@ export function resolveTs12TransactionDataForCredential({
 }
 
 export function assertTs12RequestDelivery({ method, encrypted, payload }) {
-  if (!requestDeclaresTs12PaymentTransaction(payload?.transaction_data)) {
+  // CS-12 §7.4(2): encryption is recommended; POST is required when used.
+  if (!encrypted || !requestDeclaresTs12PaymentTransaction(payload?.transaction_data)) {
     return;
   }
   if (String(method || "get").toLowerCase() !== "post") {
     throw new Error(
-      "CS-12 SCA Authorization Requests outside the Digital Credentials API must use request_uri_method=post",
+      "Encrypted CS-12 SCA Authorization Requests outside the Digital Credentials API must use request_uri_method=post",
     );
-  }
-  if (!encrypted) {
-    throw new Error("CS-12 SCA Authorization Requests outside the Digital Credentials API must be encrypted");
   }
 }
 

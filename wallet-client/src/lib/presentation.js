@@ -376,15 +376,37 @@ function attachKbJwtToSdJwt(sdJwt, kbJwt) {
   return `${token}~${kbJwt}`;
 }
 
-export function buildCs02TransactionDataProofClaims(transactionData) {
+export function buildCs02TransactionDataProofClaims(transactionData, credentialQuery) {
   if (!Array.isArray(transactionData) || transactionData.length === 0) return null;
+  if (credentialQuery) {
+    transactionData = transactionData.filter((entry) => {
+      const decoded = JSON.parse(Buffer.from(entry, "base64url").toString("utf8"));
+      return !decoded.credential_ids || decoded.credential_ids.includes(credentialQuery.id);
+    });
+    const hasApproval = transactionData.some((entry) => JSON.parse(Buffer.from(entry, "base64url").toString("utf8")).type === "https://cloudsignatureconsortium.org/2025/qes-approval");
+    if (hasApproval && !credentialQuery.meta?.vct_values?.includes("urn:webuild:itb:test:qes-approval:1")) {
+      throw new Cs02ValidationError("Credential is not issued for QES approval", "invalid_transaction_data");
+    }
+  }
   const hashes = transactionData.map((entry) => {
     if (typeof entry !== "string" || entry.length === 0) {
       throw new Cs02ValidationError("transaction_data entries must be non-empty strings", "invalid_request");
     }
     return computeTransactionDataHash(entry);
   });
-  return { transaction_data_hashes: hashes, transaction_data_hashes_alg: "sha-256" };
+  const approval = transactionData.filter((entry) =>
+    JSON.parse(Buffer.from(entry, "base64url").toString("utf8")).type ===
+      "https://cloudsignatureconsortium.org/2025/qes-approval");
+  if (approval.some((entry) => JSON.parse(Buffer.from(entry, "base64url").toString("utf8")).hashAlgorithmOID !== "2.16.840.1.101.3.4.2.1")) {
+    throw new Cs02ValidationError("Unsupported QES approval hash algorithm", "invalid_transaction_data");
+  }
+  if (approval.length > 1) throw new Cs02ValidationError("Only one QES approval request is supported", "invalid_transaction_data");
+  return {
+    transaction_data_hashes: hashes,
+    transaction_data_hashes_alg: "sha-256",
+    ...(approval.length ? { "org.cloudsignatureconsortium.dm.1.qesApproval":
+      crypto.createHash("sha256").update(approval[0], "utf8").digest("base64") } : {}),
+  };
 }
 
 async function buildJwtVpToken({
@@ -597,7 +619,7 @@ async function buildPresentableVpTokenForSelection({
     alg: presentationAlg,
     sdJwt: isSdJwt ? vpToken : undefined,
     extraPayloadClaims: {
-      ...(buildCs02TransactionDataProofClaims(payload?.transaction_data) || {}),
+      ...(buildCs02TransactionDataProofClaims(payload?.transaction_data, matchedQuery) || {}),
       ...(ts12Context
       ? buildTs12ProofClaims({
         encodedTransactionData: ts12Context.encodedTransactionData,
@@ -1225,7 +1247,7 @@ export async function performPresentation(
       alg: presentationAlg,
       sdJwt: isSdJwt ? vpToken : undefined,
       extraPayloadClaims: {
-        ...(buildCs02TransactionDataProofClaims(payload?.transaction_data) || {}),
+        ...(buildCs02TransactionDataProofClaims(payload?.transaction_data, matchedDcqlQuery) || {}),
         ...(matchedDcqlQuery
         ? (() => {
           const ts12Context = resolveTs12TransactionDataForCredential({
