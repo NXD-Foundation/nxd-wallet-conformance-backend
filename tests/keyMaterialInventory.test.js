@@ -1,7 +1,9 @@
 import { expect } from "chai";
 import fs from "fs";
 import crypto from "crypto";
-import { KEY_MATERIAL_PATHS } from "../utils/keyMaterialPaths.js";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { KEY_MATERIAL_PATHS, verifierWrpacKeyPath } from "../utils/keyMaterialPaths.js";
 import { loadVerifierEncryptionKey } from "../utils/verifierEncryptionKeys.js";
 
 function publicFingerprint(pem, type = "private") {
@@ -19,6 +21,25 @@ function certificateFingerprint(pem) {
 }
 
 describe("canonical key material inventory", () => {
+  it("keeps the WRPAC key outside branch checkouts and respects explicit overrides", () => {
+    const home = fs.mkdtempSync(path.join(tmpdir(), "wrpac-home-"));
+    try {
+      const root = path.join(home, "checkout");
+      const key = path.join(home, ".config", "rfc-issuer", "wrpac.key");
+      expect(verifierWrpacKeyPath({}, home, root)).to.equal(path.resolve(root, KEY_MATERIAL_PATHS.verifierTrustWrpacKey));
+      fs.mkdirSync(path.dirname(key), { recursive: true });
+      fs.writeFileSync(key, "fixture");
+      expect(verifierWrpacKeyPath({}, home, root)).to.equal(key);
+      expect(verifierWrpacKeyPath({}, home, path.join(home, "other"))).to.equal(key);
+      const env = { RFC_ISSUER_SECRETS_DIR: "mounted" };
+      expect(verifierWrpacKeyPath(env, home, root)).to.equal(path.join(root, "mounted", "wrpac.key"));
+      env.TRUST_WRPAC_KEY_PATH = "explicit.key";
+      expect(verifierWrpacKeyPath(env, home, root)).to.equal(path.join(root, "explicit.key"));
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the application signing private/public pair aligned", () => {
     const privatePem = fs.readFileSync(KEY_MATERIAL_PATHS.applicationSigningPrivateKey, "utf8");
     const publicPem = fs.readFileSync(KEY_MATERIAL_PATHS.applicationSigningPublicKey, "utf8");

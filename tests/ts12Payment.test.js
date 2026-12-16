@@ -1,3 +1,4 @@
+import { useTestWrpac } from './helpers/verifierWrpac.js';
 process.env.ALLOW_NO_REDIS = "true";
 process.env.NODE_ENV = process.env.NODE_ENV || "test";
 
@@ -674,6 +675,7 @@ describe("TS12 issuer metadata", () => {
 });
 
 describe("TS12 payment routes", () => {
+  useTestWrpac();
   const validPayment = {
     transaction_id: "tx-route-1",
     merchant: "Coffee Shop",

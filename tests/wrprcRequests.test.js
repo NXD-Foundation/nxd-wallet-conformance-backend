@@ -1,4 +1,4 @@
-import { loadVerifierP12 } from "../utils/cryptoUtils.js";
+import { useTestWrpac } from './helpers/verifierWrpac.js';
 import { assertX509HashLeafMatchesClientId } from "../utils/cs02ClientIdBinding.js";
 import { expect } from 'chai';
 import { evaluateTrust } from '../trust/evaluate.js';
@@ -20,6 +20,7 @@ import { createWrprcFixture, WRPRC_ENTITY } from './helpers/wrprcFixture.js';
 const trusted = async () => ({ trusted: true, state: 'trusted', reasonCode: 'TRUSTED', evidence: {} });
 
 describe('WRPRC signed presentation request integration', function () {
+
   this.timeout(20000);
   let fixture, previousEnv, previousServer, app;
   before(async () => {
@@ -39,6 +40,7 @@ describe('WRPRC signed presentation request integration', function () {
     for (const key of Object.keys(process.env)) if (!(key in previousEnv)) delete process.env[key];
     Object.assign(process.env, previousEnv);
   });
+  useTestWrpac();
   async function create(sessionId, trust = true) {
     const res = await request(app).get('/generateVPRequestDCQL').query({ sessionId, ...(trust ? { trustFramework: 'true' } : {}) });
     expect(res.status, JSON.stringify(res.body)).to.equal(200); return res;
@@ -46,10 +48,10 @@ describe('WRPRC signed presentation request integration', function () {
   async function retrieve(sessionId) {
     return request(app).post(`/x509VPrequest/${sessionId}`).type('form').send({ wallet_nonce: 'wrprc-wallet-nonce' });
   }
-  async function verifyJar(token, eudiP12 = false) {
+  async function verifyJar(token) {
     const header = decodeProtectedHeader(token);
     expect(header.alg).to.equal('ES256');
-    const expectedLeaf = eudiP12 ? loadVerifierP12().certChain[0] : (await fs.readFile('certs/raidiam/uAaqzBHXMTOW0maXduvtPyAgFWY2RppjzxH5ucvky7U.pem', 'utf8'))
+    const expectedLeaf = (await fs.readFile(process.env.TRUST_WRPAC_CERT_PATH, 'utf8'))
       .match(/-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/)[1].replace(/\s+/g, '');
     expect(header.x5c[0]).to.equal(expectedLeaf);
     assertX509HashLeafMatchesClientId(decodeJwt(token).client_id, header.x5c[0]);
@@ -96,32 +98,32 @@ describe('WRPRC signed presentation request integration', function () {
     delete entry.registrarDataset;
     await fixture.save();
   }
-  it('ordinary CS-02 uses EUDI P12 without Raidiam metadata or registration dependencies', async () => {
+  it('keeps the same WRPAC and client_id without trust checks or an active WRPRC', async () => {
+    await create('trust-on');
+    const trustedJar = await retrieve('trust-on');
+    const trustedPayload = await verifyJar(trustedJar.text);
     await quarantineScenario();
-    fixture.manifest.scenarios = {}; await fixture.save();
-    await create('eudi-p12-no-registration', false);
-    const first = await retrieve('eudi-p12-no-registration');
-    expect(first.status, first.text).to.equal(200);
-    const payload = await verifyJar(first.text, true);
+    let checks = 0;
+    setTrustResolverForTests({ resolve: async () => { checks++; throw new Error('unexpected trust check'); } });
+    process.env.TRUST_WRPRC_MANIFEST_PATH = fixture.directory + '/missing.json';
+    await create('trust-off', false);
+    const ordinary = await retrieve('trust-off');
+    expect(ordinary.status, ordinary.text).to.equal(200);
+    const payload = await verifyJar(ordinary.text);
+    expect(payload.client_id).to.equal(trustedPayload.client_id);
+    expect(decodeProtectedHeader(ordinary.text).x5c).to.deep.equal(decodeProtectedHeader(trustedJar.text).x5c);
     expect(payload).not.to.have.property('verifier_info');
-    expect(decodeProtectedHeader(first.text).x5c).to.deep.equal([loadVerifierP12().certChain[0]]);
-    const session = await getVPSession('eudi-p12-no-registration');
-    expect(session.verifier_signing_profile).to.equal('eudi-p12');
-    expect(session).not.to.have.property('wrprcSelection');
-    expect(session).not.to.have.property('registrarDatasetSelection');
-    const again = await retrieve('eudi-p12-no-registration');
-    expect(again.status).to.equal(200);
-    expect(decodeProtectedHeader(again.text).x5c).to.deep.equal(decodeProtectedHeader(first.text).x5c);
+    expect(await getVPSession('trust-off')).not.to.have.property('wrprcSelection');
+    expect(checks).to.equal(0);
   });
-  it('trust-disabled CS-07 uses the EUDI P12 and does not open a quarantined WRPRC', async () => {
+  it('trust-disabled CS-07 signs with the WRPAC without opening a quarantined WRPRC', async () => {
     await quarantineScenario();
     const res = await request(app).post('/vp/dc-api/request').set('Origin', 'https://dev-i4mlab.aegean.gr')
       .send({ sessionId: 'registrar-dc-api', profile: 'pid-basic' });
     expect(res.status, JSON.stringify(res.body)).to.equal(200);
     const token = res.body.request.data.request;
-    const payload = await verifyJar(token, true);
+    const payload = await verifyJar(token);
     expect(payload).not.to.have.property('verifier_info');
-    expect(decodeProtectedHeader(token).x5c).to.deep.equal([loadVerifierP12().certChain[0]]);
   });
   it('still rejects trust-enabled requests with quarantined WRPRCs', async () => {
     await quarantineScenario();
@@ -145,7 +147,7 @@ describe('WRPRC signed presentation request integration', function () {
     await fixture.cleanup(); fixture = await createWrprcFixture({ ca: false, keyUsage });
     process.env.TRUST_WRPRC_MANIFEST_PATH = fixture.manifestPath;
     const profile = await loadTrustProfile('data/trust/webuild-wp4-pilot.json');
-    const accessPem = await fs.readFile('certs/raidiam/uAaqzBHXMTOW0maXduvtPyAgFWY2RppjzxH5ucvky7U.pem', 'utf8');
+    const accessPem = await fs.readFile(process.env.TRUST_WRPAC_CERT_PATH, 'utf8');
     const snapshot = { profile, profileId: profile.id,
       lotl: { source: { url: 'https://example.test/lotl' }, format: 'json', scheme: { sequence: 1 }, signer: { fingerprint: 'test-pinned' } },
       lists: Object.fromEntries([['wrpac-provider', accessPem], ['wrprc-provider', fixture.signerCertificatePem]].map(([role, pem]) => [role, [{
@@ -191,14 +193,14 @@ describe('WRPRC signed presentation request integration', function () {
     const payload = await verifyJar(res.body.request.data.request);
     expect(payload.dcql_query.credentials[0].meta.vct_values).to.deep.equal(['https://webuildconsortium.eu/sca/sca-card-dpc/1.0']);
     expect(payload.verifier_info[0].data.intendedUseIdentifier).to.equal('use-ts12-dpc');
-    const certificatePem = await fs.readFile('certs/raidiam/uAaqzBHXMTOW0maXduvtPyAgFWY2RppjzxH5ucvky7U.pem', 'utf8');
+    const certificatePem = await fs.readFile(process.env.TRUST_WRPAC_CERT_PATH, 'utf8');
     let failure;
     try { await selectWrprc({ cs07ProfileId: 'ts12-dpc', query: { credentials: fixture.declarations['ts12-user'].credentials }, certificatePem, manifestPath: fixture.manifestPath, checkTrust: trusted }); }
     catch (error) { failure = error; }
     expect(failure?.message).to.include('exceeds intended-use');
   });
   it('rejects an explicit narrow scenario for a broader custom query', async () => {
-    const certificatePem = await fs.readFile('certs/raidiam/uAaqzBHXMTOW0maXduvtPyAgFWY2RppjzxH5ucvky7U.pem', 'utf8');
+    const certificatePem = await fs.readFile(process.env.TRUST_WRPAC_CERT_PATH, 'utf8');
     const query = { credentials: [{ ...fixture.declarations['pid-basic'].credentials[0], claims: [{ path: ['family_name'] }, { path: ['picture'] }] }] };
     let failure;
     try { await selectWrprc({ scenario: 'pid-basic', query, certificatePem, manifestPath: fixture.manifestPath, checkTrust: trusted }); }
@@ -214,7 +216,7 @@ describe('WRPRC signed presentation request integration', function () {
   });
   it('validates metadata scope and identity without requiring or reading a certificate', async () => {
     await quarantineScenario();
-    const certificatePem = await fs.readFile('certs/raidiam/uAaqzBHXMTOW0maXduvtPyAgFWY2RppjzxH5ucvky7U.pem', 'utf8');
+    const certificatePem = await fs.readFile(process.env.TRUST_WRPAC_CERT_PATH, 'utf8');
     const query = { credentials: fixture.declarations['pid-basic'].credentials };
     const options = { scenario: 'pid-basic', query, certificatePem, manifestPath: fixture.manifestPath };
     const result = await selectRegistrarDataset(options);
@@ -234,7 +236,7 @@ describe('WRPRC signed presentation request integration', function () {
     expect(res.status).to.equal(500); expect(res.text).to.include('WRPRC:');
   });
   it('selects and validates all 13 explicit scenarios and every unambiguous exact query default', async () => {
-    const certificatePem = await fs.readFile('certs/raidiam/uAaqzBHXMTOW0maXduvtPyAgFWY2RppjzxH5ucvky7U.pem', 'utf8');
+    const certificatePem = await fs.readFile(process.env.TRUST_WRPAC_CERT_PATH, 'utf8');
     expect(Object.keys(fixture.declarations)).to.have.length(13);
     for (const [scenario, declaration] of Object.entries(fixture.declarations)) {
       const query = { credentials: declaration.credentials };

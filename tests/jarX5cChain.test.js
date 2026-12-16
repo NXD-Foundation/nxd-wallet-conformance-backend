@@ -1,3 +1,4 @@
+import { useTestWrpac } from './helpers/verifierWrpac.js';
 import { strict as assert } from "assert";
 import forge from "node-forge";
 import fs from "fs";
@@ -47,6 +48,7 @@ async function buildEs256X509Jar(signingMaterial = null) {
 }
 
 describe("JAR x5c certificate chain", () => {
+  useTestWrpac();
   const originalCaPem = process.env.WEBUILD_X5C_CA_PEM;
   const originalAllowLeafOnly = process.env.WEBUILD_X5C_ALLOW_LEAF_ONLY;
 
@@ -131,9 +133,9 @@ describe("JAR x5c certificate chain", () => {
     const requestJwt = await buildEs256X509Jar(material);
     const header = jose.decodeProtectedHeader(requestJwt);
     const leaf = new X509Certificate(x5cToPem(header.x5c[0]));
-    const wrpac = new X509Certificate(fs.readFileSync("certs/raidiam/uAaqzBHXMTOW0maXduvtPyAgFWY2RppjzxH5ucvky7U.pem"));
+    const wrpac = new X509Certificate(fs.readFileSync(process.env.TRUST_WRPAC_CERT_PATH));
 
-    const issuingCa = new X509Certificate(fs.readFileSync("certs/raidiam/eudi-sandbox-issuing-ca-g1.pem"));
+    const issuingCa = new X509Certificate(fs.readFileSync(process.env.TRUST_WRPAC_CA_PATH));
 
     assert.strictEqual(header.alg, "ES256");
     assert.deepStrictEqual(header.x5c, [

@@ -1,3 +1,4 @@
+import { useTestWrpac } from './helpers/verifierWrpac.js';
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as jose from "jose";
@@ -27,6 +28,7 @@ const demoApp = express();
 demoApp.use(dcApiDemoRouter);
 
 describe("CS-07 verifier API route boundary", () => {
+  useTestWrpac();
   it("requires an Origin header for request creation", async () => {
     const response = await request(app)
       .post("/vp/dc-api/request")

@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { KEY_MATERIAL_PATHS } from "./keyMaterialPaths.js";
+import { KEY_MATERIAL_PATHS, verifierWrpacKeyPath } from "./keyMaterialPaths.js";
 import { execSync } from "child_process";
 import jwt from "jsonwebtoken";
 import * as jose from "jose";
@@ -172,7 +172,6 @@ export function loadVerifierP12({ p12Path, passphrase, appendVerifierCa = true }
 }
 
 const DEFAULT_TRUST_WRPAC_CERT = path.resolve(process.cwd(), KEY_MATERIAL_PATHS.verifierTrustWrpacCertificate);
-const DEFAULT_TRUST_WRPAC_KEY = path.resolve(process.cwd(), KEY_MATERIAL_PATHS.verifierTrustWrpacKey);
 const DEFAULT_TRUST_WRPAC_ISSUING_CA = path.resolve(process.cwd(), KEY_MATERIAL_PATHS.verifierTrustWrpacIssuingCa);
 const DEFAULT_TRUST_PID_ISSUER_CERT = path.resolve(process.cwd(), "certs", "id-union-pid-certificate.pem");
 const DEFAULT_TRUST_PID_ISSUER_KEY = path.resolve(process.cwd(), "certs", "dev-i4mlab.aegean.gr.key.pem");
@@ -263,13 +262,13 @@ function appendWrpacIssuingCa(certChain, caPemPath) {
   return chain;
 }
 
-/** Raidiam WRPAC and issuing CA for explicit trust sessions, CS-03 and CS-07. */
+/** Configured WRPAC and issuing CA for WE BUILD presentation requests. */
 export function loadTrustFrameworkVerifierMaterial({ certPath, keyPath } = {}) {
   const material = loadMatchedCertificateMaterial({
     resolvedCertPath: resolveMaterialPath(certPath, process.env.TRUST_WRPAC_CERT_PATH, DEFAULT_TRUST_WRPAC_CERT),
-    resolvedKeyPath: resolveMaterialPath(keyPath, process.env.TRUST_WRPAC_KEY_PATH, DEFAULT_TRUST_WRPAC_KEY),
+    resolvedKeyPath: keyPath ? path.resolve(keyPath) : verifierWrpacKeyPath(),
     roleLabel: "Trust-framework WRPAC",
-    missingMessage: "trustFramework=true VP requests do not fall back to the preprod verifier certificate.",
+    missingMessage: "WE BUILD VP requests do not fall back to the preprod verifier certificate.",
   });
   return {
     ...material,

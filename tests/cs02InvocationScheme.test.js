@@ -1,3 +1,4 @@
+import { useTestWrpac } from './helpers/verifierWrpac.js';
 import { expect } from "chai";
 import { createWrprcFixture } from "./helpers/wrprcFixture.js";
 import express from "express";
@@ -8,7 +9,7 @@ import fs from "fs";
 import { X509Certificate } from "crypto";
 import { resolveCs02InvocationScheme, resolveCs02InvocationSchemeInput, createOpenId4VpRequestUrl } from "../utils/cs02VerifierRequest.js";
 import { CONFIG, generateVPRequest } from "../utils/routeUtils.js";
-import { loadVerifierP12 } from "../utils/cryptoUtils.js";
+import { loadTrustFrameworkVerifierMaterial } from "../utils/cryptoUtils.js";
 import { getVPSession } from "../services/cacheServiceRedis.js";
 import { setTrustResolverForTests, clearTrustResolverForTests } from "../utils/trustFrameworkPolicy.js";
 import x509Router from "../routes/verify/x509Routes.js";
@@ -44,6 +45,7 @@ app.use(ts12PaymentRouter);
 app.use(dcApiRouter);
 
 describe("CS-02 parametric invocation scheme", () => {
+  useTestWrpac();
   let previousEnv;
   let previousServer;
   let sequence = 0;
@@ -89,7 +91,7 @@ describe("CS-02 parametric invocation scheme", () => {
       expect(payload.client_id).to.match(/^x509_hash:/);
       expect(payload.state).to.equal((await getVPSession(id)).state);
       expect(payload.response_mode).to.equal("direct_post.jwt");
-      expect(payload, "ordinary EUDI CS-02 requests omit Raidiam verifier_info").to.not.have.property("verifier_info");
+      expect(payload).not.to.have.property("verifier_info");
       if (method === "post") expect(payload.wallet_nonce).to.equal("wallet-nonce");
     });
   }
@@ -184,17 +186,25 @@ describe("CS-02 parametric invocation scheme", () => {
       { VERIFIER_CS02_COMPATIBILITY: "true" })).hostname).to.equal("present");
   });
 
-  it("signs ordinary x509 verifier requests with the EUDI P12 leaf", async () => {
+  it("does not fall back to the EUDI P12 when the ordinary verifier key is missing", async () => {
+    process.env.TRUST_WRPAC_KEY_PATH = "certs/missing-verifier-key.pem";
+    const response = await request(app).get("/x509/generateVPRequestDCQL")
+      .query({ sessionId: sessionId() }).expect(500);
+    expect(response.text).to.include("WRPAC certificate is unavailable");
+    expect(response.body).not.to.have.property("deepLink");
+  });
+
+  it("signs ordinary x509 verifier requests with the WRPAC leaf", async () => {
     const id = sessionId();
     const generated = await request(app).get("/x509/generateVPRequestDCQL").query({ sessionId: id }).expect(200);
     const uri = new URL(generated.body.deepLink);
     const jar = await request(app).get(new URL(uri.searchParams.get("request_uri")).pathname).expect(200);
     const header = decodeProtectedHeader(jar.text);
-    const eudiLeaf = loadVerifierP12().certChain[0];
+    const wrpacLeaf = loadTrustFrameworkVerifierMaterial().certChain[0];
     expect(header.alg).to.equal("ES256");
-    expect(header.x5c).to.deep.equal([eudiLeaf]);
+    expect(header.x5c[0]).to.equal(wrpacLeaf);
     expect(decodeJwt(jar.text).client_id).to.equal(uri.searchParams.get("client_id"));
-    await jwtVerify(jar.text, await importX509(new X509Certificate(Buffer.from(eudiLeaf, "base64")).toString(), "ES256"));
+    await jwtVerify(jar.text, await importX509(new X509Certificate(Buffer.from(wrpacLeaf, "base64")).toString(), "ES256"));
   });
 
   it("selected scheme preserves CS-03 SAN identity and plaintext response mode", async () => {
@@ -218,8 +228,8 @@ describe("CS-02 parametric invocation scheme", () => {
     expect((await getVPSession(id)).trustPolicy.mode).to.equal("webuild");
     const fetched = await request(app).get(`/x509/x509VPrequest/${id}`).expect(200);
     const header = decodeProtectedHeader(fetched.text);
-    const wrpac = new X509Certificate(fs.readFileSync("certs/raidiam/uAaqzBHXMTOW0maXduvtPyAgFWY2RppjzxH5ucvky7U.pem"));
-    const issuingCa = new X509Certificate(fs.readFileSync("certs/raidiam/eudi-sandbox-issuing-ca-g1.pem"));
+    const wrpac = new X509Certificate(fs.readFileSync(process.env.TRUST_WRPAC_CERT_PATH));
+    const issuingCa = new X509Certificate(fs.readFileSync(process.env.TRUST_WRPAC_CA_PATH));
     expect(header.alg).to.equal("ES256");
     expect(header.x5c).to.have.length(2);
     expect(new X509Certificate(Buffer.from(header.x5c[0], "base64")).raw.equals(wrpac.raw)).to.equal(true);

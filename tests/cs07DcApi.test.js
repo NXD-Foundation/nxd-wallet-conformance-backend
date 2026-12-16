@@ -1,8 +1,9 @@
+import { useTestWrpac } from './helpers/verifierWrpac.js';
 import { expect } from "chai";
 import crypto from "crypto";
 import fs from "fs";
 import * as jose from "jose";
-import { buildVpRequestJWT, loadVerifierP12 } from "../utils/cryptoUtils.js";
+import { buildVpRequestJWT, loadTrustFrameworkVerifierMaterial } from "../utils/cryptoUtils.js";
 import { computeX509HashClientIdFromLeafCertBase64 } from "../utils/cs02ClientIdBinding.js";
 import { validateCs02KeyBindingJwtClaims } from "../utils/cs02VerifierResponse.js";
 import {
@@ -40,6 +41,7 @@ import {
 } from "../utils/ts12Validation.js";
 
 describe("CS-07 Digital Credentials API request profile", () => {
+  useTestWrpac();
   it("canonicalizes a configured HTTPS origin and derives the origin audience", () => {
     expect(resolveCs07VerifierOrigin({
       serverURL: "https://verifier.example/",
@@ -504,7 +506,7 @@ describe("CS-07 Digital Credentials API request profile", () => {
     process.env.DC_API_VERIFIER_ORIGIN = "https://verifier.example";
     try {
       const requestJwt = await buildVpRequestJWT(
-        computeX509HashClientIdFromLeafCertBase64(loadVerifierP12().certChain[0]),
+        computeX509HashClientIdFromLeafCertBase64(loadTrustFrameworkVerifierMaterial().certChain[0]),
         null,
         null,
         null,
@@ -543,7 +545,7 @@ describe("CS-07 Digital Credentials API request profile", () => {
     try {
       const clientMetadata = JSON.parse(fs.readFileSync("./data/verifier-config.json", "utf8"));
       const requestJwt = await buildVpRequestJWT(
-        computeX509HashClientIdFromLeafCertBase64(loadVerifierP12().certChain[0]),
+        computeX509HashClientIdFromLeafCertBase64(loadTrustFrameworkVerifierMaterial().certChain[0]),
         null,
         null,
         null,
@@ -580,6 +582,7 @@ describe("CS-07 Digital Credentials API request profile", () => {
 });
 
 describe("CS-07 TS12 payment DC API requests", () => {
+  useTestWrpac();
   const paymentInput = {
     profile: "ts12-dpc",
     amount: "12.34",
@@ -725,7 +728,7 @@ describe("CS-07 TS12 payment DC API requests", () => {
     try {
       const built = buildCs07Ts12PaymentRequest(paymentInput, dpcDcql);
       const requestJwt = await buildVpRequestJWT(
-        computeX509HashClientIdFromLeafCertBase64(loadVerifierP12().certChain[0]),
+        computeX509HashClientIdFromLeafCertBase64(loadTrustFrameworkVerifierMaterial().certChain[0]),
         null,
         null,
         null,

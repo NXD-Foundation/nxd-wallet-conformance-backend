@@ -1,3 +1,4 @@
+import { buildPreAuthorizedTokenPayload } from "./lib/preAuthorizedToken.js";
 import { validateIssuerRegistration } from './lib/issuerRegistration.js';
 import { createDpopNonceState } from "./lib/dpopNonce.js";
 import { postFormWithAttestationNonceRetry, requestWithResourceDpop, requestCredentialNonce } from "./lib/dpopIssuanceTransport.js";
@@ -1645,20 +1646,13 @@ async function runPreAuthorizedIssuance({ profile = activeWalletProfile, walletC
       try { slog("[preauth] legacy body client_assertion failed", { error: legacyAssertionError?.message }); } catch {}
     }
   }
-  const tokenPayload = {
-    grant_type: "urn:ietf:params:oauth:grant-type:pre-authorized_code",
-    "pre-authorized_code": preAuthorizedCode,
-    ...(txCode ? { tx_code: txCode } : {}),
-    ...(credentialSelection.includeAuthorizationDetails
-      ? { authorization_details: JSON.stringify(credentialSelection.authorizationDetails) }
-      : {}),
-    ...(legacyBodyClientAssertionJwt
-      ? {
-          client_assertion: legacyBodyClientAssertionJwt,
-          client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-        }
-      : {}),
-  };
+  const tokenPayload = buildPreAuthorizedTokenPayload({
+    walletClientId,
+    preAuthorizedCode,
+    txCode,
+    credentialSelection,
+    legacyBodyClientAssertionJwt,
+  });
   runGuardedSync(
     slog,
     "[preauth] CS-01 body client_assertion violation",

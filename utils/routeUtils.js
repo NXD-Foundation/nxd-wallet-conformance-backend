@@ -404,7 +404,7 @@ export function resolveCs02PresentationClientId({
   if (!strict || cs03Signing) {
     return clientId;
   }
-  const material = verifierSigningMaterial || loadVerifierP12();
+  const material = verifierSigningMaterial || loadTrustFrameworkVerifierMaterial();
   return computeX509HashClientIdFromLeafCertBase64(material.certChain[0]);
 }
 
@@ -1320,11 +1320,8 @@ export async function generateVPRequest(params) {
   const useConfiguredWrpac = cs07DcApi
     || String(clientId || "").startsWith("x509_")
     || (cs02StrictMode && !cs03Signing);
-  const ordinaryEudiPresentation = (cs02StrictMode || cs07DcApi) && !cs03Signing &&
-    !isTrustFrameworkSession({ trustPolicy });
-  const verifierSigningMaterial = ordinaryEudiPresentation
-    ? loadVerifierP12()
-    : useConfiguredWrpac ? loadTrustFrameworkVerifierMaterial() : null;
+  // Trust policy controls validation, never the WE BUILD verifier identity.
+  const verifierSigningMaterial = useConfiguredWrpac ? loadTrustFrameworkVerifierMaterial() : null;
   const effectiveClientId = resolveCs02PresentationClientId({
     clientId,
     cs03Signing,
@@ -1373,7 +1370,7 @@ export async function generateVPRequest(params) {
     state: cs07DcApi ? null : state,
     jar_alg: jarAlg || CONFIG.DEFAULT_JAR_ALG,
     client_id: effectiveClientId,
-    verifier_signing_profile: ordinaryEudiPresentation ? "eudi-p12" : "raidiam",
+    verifier_signing_profile: "raidiam",
   };
   if (trustPolicy) {
     sessionData.trustPolicy = trustPolicy;
@@ -1405,7 +1402,7 @@ export async function generateVPRequest(params) {
     sessionData.wrprcSelection = selected.selection;
     sessionData.verifier_info = selected.verifierInfo;
     sessionData.registrationCertificateTrust = selected.trustDecision;
-  } else if (cs02StrictMode && !ordinaryEudiPresentation) {
+  } else if (cs02StrictMode && cs03Signing) {
     if (!verifierSigningMaterial) throw new Error("CS-02 registrar dataset requires WRPAC signing material");
     const selected = await selectRegistrarDataset({
       scenario: wrprcScenario, cs07ProfileId, cs03Signing, query: effectiveDcqlQuery,
@@ -1624,7 +1621,7 @@ export async function processVPRequest(params) {
         certificatePem: certificateFromX5c(trustSigningMaterial.certChain), session: vpSession,
       });
       verifierInfo = validated.verifierInfo;
-    } else if (isVerifierCs02StrictMode() && vpSession.verifier_signing_profile !== "eudi-p12") {
+    } else if (isVerifierCs02StrictMode() && vpSession.cs03_signing) {
       if (!trustSigningMaterial) throw new Error("CS-02 registrar dataset requires WRPAC signing material");
       verifierInfo = validatePinnedRegistrarDataset({
         selection: vpSession.registrarDatasetSelection, query: vpSession.dcql_query,

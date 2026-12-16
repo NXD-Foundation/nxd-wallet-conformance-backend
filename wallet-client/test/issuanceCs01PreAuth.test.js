@@ -4,6 +4,8 @@
  * and deferred polling using mocked issuer HTTP responses.
  */
 
+import { decodeJwt } from "jose";
+import { buildPreAuthorizedTokenPayload } from "../src/lib/preAuthorizedToken.js";
 import { expect } from "chai";
 import { WALLET_PROFILES, Cs01ProfileError, selectVciGrantRoute } from "../src/lib/profile.js";
 import {
@@ -64,6 +66,7 @@ function resolvePreAuthTxCode({ txCodeConfig, userPin }) {
 
 async function buildCs01PreAuthTokenRequest({
   offerConfig,
+  walletClientId = CS01_CLIENT_ID,
   configurationId,
   userPin,
   tokenBody = cs01DpopTokenResponse,
@@ -81,21 +84,19 @@ async function buildCs01PreAuthTokenRequest({
   const attestation = await createWalletUnitAttestationClientAuth({
     profile: CS01,
     keyPath: undefined,
-    clientId: CS01_CLIENT_ID,
+    clientId: walletClientId,
     endpointAudience: cs01AuthorizationServerMetadata.token_endpoint,
     authorizationServerIssuer: cs01AuthorizationServerMetadata.issuer,
     stage: "Token",
   });
   const txCodeConfig = extractTxCodeConfig(offerConfig);
   const txCode = resolvePreAuthTxCode({ txCodeConfig, userPin });
-  const tokenParams = {
-    grant_type: PRE_AUTH_GRANT,
-    "pre-authorized_code": extractPreAuthCode(offerConfig),
-    ...(txCode ? { tx_code: txCode } : {}),
-    ...(selection.includeAuthorizationDetails
-      ? { authorization_details: JSON.stringify(selection.authorizationDetails) }
-      : {}),
-  };
+  const tokenParams = buildPreAuthorizedTokenPayload({
+    walletClientId,
+    preAuthorizedCode: extractPreAuthCode(offerConfig),
+    txCode,
+    credentialSelection: selection,
+  });
 
   assertCs01TokenRequestContract({
     profile: CS01,
@@ -156,6 +157,17 @@ async function buildCs01PreAuthCredentialRequest({
 
 describe("wallet-client CS-01 pre-auth issuance (Phase 6)", () => {
   describe("success paths", () => {
+    it("does not omit the WIA subject from the pre-authorized token form client_id", async () => {
+      const { tokenParams, attestation } = await buildCs01PreAuthTokenRequest({
+        offerConfig: cs01PreAuthorizedOffer,
+        walletClientId: "registered-wallet",
+        configurationId: "VerifiableIdCard",
+      });
+      const wia = decodeJwt(attestation.headers["OAuth-Client-Attestation"]);
+      expect(wia.sub).to.equal("registered-wallet");
+      expect(new URLSearchParams(tokenParams).getAll("client_id")).to.deep.equal([wia.sub]);
+    });
+
   it("issuer-initiated pre-auth offer routes through token (WUA + DPoP) to credential request", async () => {
       const route = selectVciGrantRoute(CS01, cs01PreAuthorizedOffer.grants);
       expect(route).to.equal("pre-authorized_code");

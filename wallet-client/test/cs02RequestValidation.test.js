@@ -1,3 +1,4 @@
+import { verifierWrpacKeyPath } from "../../utils/keyMaterialPaths.js";
 import { expect } from "chai";
 import fs from "fs";
 import path from "path";
@@ -276,7 +277,7 @@ describe("CS-02 wallet request validation (Phase 1)", () => {
 
     it("verifies an authorization request signed by the Raidiam WRPAC", async () => {
       const certPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../certs/raidiam/uAaqzBHXMTOW0maXduvtPyAgFWY2RppjzxH5ucvky7U.pem");
-      const keyPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../certs/raidiam/4c3ecfb0-76ff-4eea-8e51-c8fac931e186-WRPAC.key");
+      const keyPath = verifierWrpacKeyPath(process.env, undefined, path.resolve(path.dirname(certPath), "../.."));
       const certPem = fs.readFileSync(certPath, "utf8");
       const leafB64 = certPem.replace(/-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s+/g, "");
       const clientId = computeX509HashClientIdFromLeafCertBase64(leafB64);

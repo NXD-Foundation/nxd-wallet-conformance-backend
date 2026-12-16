@@ -36,6 +36,16 @@ ITB+ scenarios exercise against. Protocol checks are implemented in this
 codebase as well: the issuer, the verifier, and `wallet-client/` perform them,
 and an ITB suite drives those implementations.
 
+### ITB+ test case definitions
+
+The ITB+ test case definitions are maintained in the companion Java repository
+at `/home/ni/code/java/ewc-poc`. The WE BUILD catalogue suites are in
+`/home/ni/code/java/ewc-poc/itb-catalog-suites`. Aptitude suites are split by
+role: issuance in
+`/home/ni/code/java/ewc-poc/apt-vci-test-suite`, verification in
+`/home/ni/code/java/ewc-poc/apt-vp-test-suite`, and relying-party wallet-client
+tests in `/home/ni/code/java/ewc-poc/apt-wallet-client-test-suite`.
+
 The primary supported credential families are SD-JWT VC, JWT VC, and
 `mso_mdoc` (mDL/PID). The default issuer also issues the BU6 Swedish PID
 `urn:eudi:pid:se:1`, Power of Representation
@@ -196,14 +206,16 @@ header and the WRPRC in `verifier_info`, including when the wallet presents an
 
 ### Raidiam relying-party registration certificates
 
-Ordinary remote CS-02 and non-trust CS-07 presentation/payment requests use the original EUDI preproduction verifier
-P12 (`certs/WE-BUILD-Verifier.p12`, issued by PID Issuer CA 02) and its
-`certs/pidissuerca02_eu.pem` chain. Their signing profile and derived
-`x509_hash` identity are pinned in the VP session and retained on retrieval.
-They do not attach Raidiam registrar data or WRPRCs: those registrations belong
-to the Raidiam identity. This ordinary EUDI interoperability mode does not satisfy
-CS-02 v1.2's mandatory `verifier_info` requirement; full-profile registration
-coverage uses explicit `trustFramework=true` cases. CS-03 (including DC API
+WE BUILD remote CS-02 and CS-07 presentation/payment requests use the same
+configured Raidiam WRPAC with or without `trustFramework=true`. The signing
+key, leaf and issuing CA must be provisioned for both modes (`TRUST_WRPAC_KEY_PATH`,
+`TRUST_WRPAC_CERT_PATH`, `TRUST_WRPAC_CA_PATH`). See [local key storage and Docker builds](../README.md#we-build-verifier-test-key).
+The invocation and signed request share the leaf-derived `x509_hash`. Existing sessions pinned to
+`eudi-p12` retain their original identity until expiry.
+
+Ordinary requests do not require the registration store or perform the optional
+trust checks. They still omit `verifier_info`, so CS-02 v1.2 registration
+coverage requires explicit `trustFramework=true` cases. CS-03 (including DC API
 qualified signing) retains its existing certificate selection and registration behaviour.
 
 Trust-enabled requests require a locally activated, trusted WRPRC

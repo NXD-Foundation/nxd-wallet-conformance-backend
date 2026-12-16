@@ -12,6 +12,27 @@ This project provides a unified backend service implementing three roles:
 
 The service is **configuration-driven**, allowing new credential types and verifier scenarios to be added primarily through JSON configuration files rather than code changes.
 
+## WE BUILD verifier test key
+
+Keep the matching WRPAC private key at `~/.config/rfc-issuer/wrpac.key` with
+permissions `0600`. Both `npm run dev` and the test image build read it there.
+The lookup order is `TRUST_WRPAC_KEY_PATH`, then `$RFC_ISSUER_SECRETS_DIR/wrpac.key`,
+then the home directory location, then the legacy key under `certs/raidiam/`.
+Explicit paths must exist. Branch changes can remove the legacy file.
+
+For a **private sandbox image** that runs without a WRPAC volume, use BuildKit:
+
+```sh
+npm run docker:webuild-test -- -t rfc-issuer-webuild:local-test
+```
+
+The build verifies the key against the certificate. Anyone who can pull this
+image can extract the test key. Rebuild after rotation. Never use this target
+with a production key. A plain `docker build .` excludes the Raidiam private
+keys. The existing Compose service uses a read-only mount and overrides the
+image key path. Set `RFC_ISSUER_SECRETS_DIR` on the host to a directory with
+both `wrpac.key` and the separate `issuer-metadata.p12` when using Compose.
+
 ## Standards Compliance
 
 This implementation conforms to the following specifications:

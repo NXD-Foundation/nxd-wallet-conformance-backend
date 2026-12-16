@@ -1,3 +1,7 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+
 /**
  * Canonical key and certificate paths used by the issuer, verifier, and
  * wallet-client fixtures. Keep protocol roles separate: the verifier's
@@ -20,3 +24,12 @@ export const KEY_MATERIAL_PATHS = Object.freeze({
 });
 
 export const DEPRECATED_KEY_MATERIAL_DIR = "./deprecated";
+
+// Prefer branch-independent storage. Explicit configuration must never silently
+// fall back to another key if the configured file is missing.
+export function verifierWrpacKeyPath(env = process.env, home = homedir(), root = process.cwd()) {
+  if (env.TRUST_WRPAC_KEY_PATH) return path.resolve(root, env.TRUST_WRPAC_KEY_PATH);
+  if (env.RFC_ISSUER_SECRETS_DIR) return path.resolve(root, env.RFC_ISSUER_SECRETS_DIR, "wrpac.key");
+  const persistent = path.join(home, ".config", "rfc-issuer", "wrpac.key");
+  return existsSync(persistent) ? persistent : path.resolve(root, KEY_MATERIAL_PATHS.verifierTrustWrpacKey);
+}
