@@ -1059,6 +1059,7 @@ MC-IR-01 workload wording (`notionalWorkload`) differs from its claim tables
 | If you are changing...                                      | Read first                                                                |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------- |
 | Credential offers, PAR, token, proofs, or deferred issuance | CS-01, attestation options, relevant VCI matrix, OpenID4VCI JWT proof `iss` |
+| Minimum profiles, happy-path inventory, negative cases and verdicts | [ITB+ interoperability implementation plan](./itb-minimum-profile-and-negative-tests-plan.md) |
 | Pre-ship check of issuer, verifier, and wallet-client | [Pre-ship ITB flow](./pre-ship-itb-flow.md) |
 | CS-10 attestation revocation                                | CS-10, issuer status-list routes, verifier status check, `wallet-client/`    |
 | ITB browser auth handoff (headless wallet `/session`)       | [wallet-client auth handoff](../wallet-client/docs/auth-handoff-itb.md)   |
