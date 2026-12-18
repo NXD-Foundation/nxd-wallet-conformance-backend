@@ -57,6 +57,75 @@ describe('WRPRC signed presentation request integration', function () {
     assertX509HashLeafMatchesClientId(decodeJwt(token).client_id, header.x5c[0]);
     return (await jwtVerify(token, await importX509(`-----BEGIN CERTIFICATE-----\n${header.x5c[0]}\n-----END CERTIFICATE-----`, header.alg))).payload;
   }
+  it('serves VP-004 with the QES approval registration and explicit credentialId scope', async () => {
+    const sessionId = 'tf-qes-approval';
+    await request(app).get('/generateVPRequestTransaction').query({ sessionId, trustFramework: 'true' }).expect(200);
+    const jar = await retrieve(sessionId);
+    expect(jar.status).to.equal(200);
+    const payload = await verifyJar(jar.text);
+    expect(payload.dcql_query.credentials[0].claims).to.deep.equal([{ path: ['credentialId'] }]);
+    expect(payload.dcql_query.credentials[0].meta.vct_values).to.deep.equal(['urn:webuild:itb:test:qes-approval:1']);
+    expect(payload.verifier_info.map(entry => entry.format)).to.deep.equal(['registrar_dataset', 'registration_cert']);
+  });
+
+  for (const scheme of ['openid4vp', 'eu-eaap']) {
+    it('serves a signed CS-02 v1.3 minimum request through ' + scheme, async () => {
+      const sessionId = 'min-' + scheme;
+      const response = await request(app).get('/verifier/minimum').query({ sessionId, invocation_scheme: scheme }).expect(200);
+      const url = new URL(response.body.deepLink);
+      expect(url.protocol).to.equal(scheme + ':');
+      const jar = await retrieve(sessionId);
+      expect(jar.status).to.equal(200);
+      const payload = await verifyJar(jar.text);
+      expect(payload.client_id).to.equal(url.searchParams.get('client_id'));
+      expect(payload.response_mode).to.equal('direct_post.jwt');
+      expect(payload.verifier_info.map(v => v.format)).to.deep.equal(['registration_cert']);
+      expect(Object.keys(payload).sort()).to.deep.equal([
+        "aud", "client_id", "client_metadata", "dcql_query", "exp", "iat", "nonce",
+        "response_mode", "response_type", "response_uri", "verifier_info", "wallet_nonce",
+      ]);
+      expect(payload).not.to.have.property('state');
+      expect(payload.dcql_query.credentials[0].claims).to.deep.equal([{path:['family_name']}]);
+      expect(payload.wallet_nonce).to.equal('wrprc-wallet-nonce');
+    });
+  }
+
+  it('rejects faults on minimum and on unarmed full request generation', async () => {
+    const previous = process.env.ITB_FAULTS_ENABLED;
+    try {
+      delete process.env.ITB_FAULTS_ENABLED;
+      await request(app).get('/generateVPRequestDCQL?fault=missing-verifier-info').expect(400);
+      process.env.ITB_FAULTS_ENABLED = "true";
+      await request(app).get('/verifier/minimum?fault=missing-verifier-info').expect(400);
+      await request(app).get('/generateVPRequestDCQL?fault=unknown').expect(400);
+      const dns = await request(app).get('/generateVPRequestDCQL').query({
+        sessionId:'dns', trustFramework:'true', fault:'client-id-x509-san-dns', response_mode:'direct_post.jwt',
+      }).expect(200);
+      const jar = await retrieve('dns');
+      const header = decodeProtectedHeader(jar.text);
+      const cert = '-----BEGIN CERTIFICATE-----\n' + header.x5c[0] + '\n-----END CERTIFICATE-----';
+      const { payload } = await jwtVerify(jar.text, await importX509(cert, 'ES256'));
+      expect(payload.client_id).to.equal('x509_san_dns:dev-i4mlab.aegean.gr');
+      expect(new URL(dns.body.deepLink).searchParams.get('client_id')).to.equal(payload.client_id);
+      expect(payload.verifier_info).to.have.length(2);
+      for (const fault of ["missing-verifier-info", "unsigned-request"]) {
+        await request(app).get('/generateVPRequestDCQL').query({sessionId:fault,trustFramework:'true',fault,response_mode:'direct_post.jwt'}).expect(200);
+        const jar = await retrieve(fault);
+        expect(jar.status).to.equal(200);
+        if (fault === "missing-verifier-info") {
+          expect(await verifyJar(jar.text)).not.to.have.property('verifier_info');
+        } else {
+          expect(decodeProtectedHeader(jar.text).alg).to.equal("none");
+          expect(jar.text.split(".")[2]).to.equal("");
+          expect(decodeJwt(jar.text).verifier_info).to.have.length(2);
+        }
+      }
+    } finally {
+      if (previous === undefined) delete process.env.ITB_FAULTS_ENABLED;
+      else process.env.ITB_FAULTS_ENABLED = previous;
+    }
+  });
+
   it('signs the matching base64url WRPRC and registrar dataset into redirect requests', async () => {
     await create('wrprc-redirect'); const res = await retrieve('wrprc-redirect');
     expect((await getVPSession('wrprc-redirect')).verifier_signing_profile).to.equal('raidiam');
@@ -235,9 +304,9 @@ describe('WRPRC signed presentation request integration', function () {
     const res = await request(app).get('/generateVPRequestDCQL').query({ sessionId: 'registrar-missing-id', trustFramework: 'true' });
     expect(res.status).to.equal(500); expect(res.text).to.include('WRPRC:');
   });
-  it('selects and validates all 13 explicit scenarios and every unambiguous exact query default', async () => {
+  it('selects and validates all 14 explicit scenarios and every unambiguous exact query default', async () => {
     const certificatePem = await fs.readFile(process.env.TRUST_WRPAC_CERT_PATH, 'utf8');
-    expect(Object.keys(fixture.declarations)).to.have.length(13);
+    expect(Object.keys(fixture.declarations)).to.have.length(14);
     for (const [scenario, declaration] of Object.entries(fixture.declarations)) {
       const query = { credentials: declaration.credentials };
       const selected = await selectWrprc({ scenario, query, certificatePem, manifestPath: fixture.manifestPath, checkTrust: trusted });

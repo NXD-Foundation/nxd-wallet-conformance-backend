@@ -31,7 +31,7 @@ image can extract the test key. Rebuild after rotation. Never use this target
 with a production key. A plain `docker build .` excludes the Raidiam private
 keys. The existing Compose service uses a read-only mount and overrides the
 image key path. Set `RFC_ISSUER_SECRETS_DIR` on the host to a directory with
-both `wrpac.key` and the separate `issuer-metadata.p12` when using Compose.
+`wrpac.key` for both signed issuer metadata and WE BUILD presentation requests.
 
 ## Standards Compliance
 

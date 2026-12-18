@@ -746,6 +746,24 @@ describe('Shared Issuance Flows', function () {
       expect(wrongAud.body).to.have.property('error', 'invalid_client');
     });
 
+    it('rejects missing WIA for a newly created default PID pre-authorized session', async () => {
+      const { createPreAuthSessionData } = await import('../utils/routeUtils.js');
+      const session = createPreAuthSessionData({credentialType:'urn:eu.europa.ec.eudi:pid:1',txCodeRequired:true});
+      const { preAuthCode, send } = await setupBusinessTokenRequest({...session, requiresWua:false, walletAttestationProfile:'auto'});
+      const response = await send({withAttestation:false,tokenParams:{tx_code:session.expectedTxCode}});
+      expect(response.status).to.equal(401);
+      expect(response.body).to.have.property('error','invalid_client');
+      expect(await cacheServiceRedis.getPreAuthSession(preAuthCode)).to.not.have.property('accessToken');
+    });
+
+    it('rejects a missing WIA for an explicit CS-04 pre-authorized session without issuing a token', async () => {
+      const { preAuthCode, send } = await setupBusinessTokenRequest({ walletAttestationProfile: 'cs04' });
+      const response = await send({ withAttestation: false });
+      expect(response.status).to.equal(401);
+      expect(response.body).to.have.property('error', 'invalid_client');
+      expect(await cacheServiceRedis.getPreAuthSession(preAuthCode)).to.not.have.property('accessToken');
+    });
+
     it('requires a BWIA for an explicit CS-05 session instead of falling back to an unattested token', async () => {
       const { preAuthCode, send } = await setupBusinessTokenRequest({ walletAttestationProfile: 'cs05' });
 

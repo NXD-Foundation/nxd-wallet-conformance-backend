@@ -115,6 +115,17 @@ describe("authorization code prepare (handoff)", () => {
       redirectUri: "https://wallet.example/oauth/callback" }, "session-par-nonce");
     expect(parParams.nonce).to.be.a("string").and.not.empty;
     expect(parParams.nonce).not.to.equal(parParams.state);
+    const prepared = await authCode.prepareAuthorization({
+      profile: WALLET_PROFILES.WEBUILD_CS01, minimum: true, walletClientId: CS01_CLIENT_ID,
+      apiBase: cs01IssuerMetadata.credential_issuer, issuerMeta: { ...cs01IssuerMetadata },
+      configurationId: "VerifiableIdCard", redirectUri: "https://wallet.example/oauth/callback",
+    }, "minimum-pid");
+    expect(parParams).not.to.have.property("nonce");
+    expect(parParams).not.to.have.property("authorization_details");
+    expect(parParams.scope).to.equal(cs01IssuerMetadata.credential_configurations_supported.VerifiableIdCard.scope);
+    expect(parParams.code_challenge_method).to.equal("S256");
+    expect(parParams.dpop_jkt).to.be.a("string");
+    expect(serializePendingContext(prepared).minimum).to.equal(true);
   });
   it("returns authorizationUrl without fetching /authorize", async () => {
     const fetchCalls = [];

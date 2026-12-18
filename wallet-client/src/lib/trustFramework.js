@@ -333,6 +333,8 @@ export async function enforceVerifierPresentationTrust({ sessionId, requestHeade
     makeSessionLogger(sessionId)("[TRUST] verifier registration warning", { code: error.message.includes("intermediary subject") ? "UP-INT-01" : "VERIFIER_REGISTRATION_INVALID", message: error.message, registrationUsable: false });
     const decision = { trusted: false, state: "not_trusted", reasonCode: "VERIFIER_REGISTRATION_INVALID", evidence: { entityId, message: error.message } };
     await recordWalletTrustDecision(sessionId, decision, "wallet-verify-wrprc");
-    throw new WalletTrustError(error.message, decision);
+    const rejection = new WalletTrustError(error.message, decision);
+    if (requestPayload.verifier_info === undefined) rejection.rule = "missing-verifier-info";
+    throw rejection;
   }
 }

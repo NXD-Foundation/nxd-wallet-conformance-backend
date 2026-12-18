@@ -10,6 +10,7 @@ import {
   stubStatusListFetch,
 } from "./helpers/wuaStatusListFixtures.js";
 import {
+  unwrapOpenid4VpAuthorizationResponse,
   validateCs02EncryptedAuthorizationResponse,
   Cs02VerifierResponseError,
   validateCs02DcqlVpTokenResponse,
@@ -82,7 +83,7 @@ async function buildSdJwtPresentation({
     nonce: "nonce-1",
     aud: "x509_san_dns:verifier.example",
     iat: now,
-    sd_hash: "test-sd-hash",
+    sd_hash: createHash("sha256").update(`${issuerJwt}~${disclosures.join("~")}~`, "ascii").digest("base64url"),
     ...kbPayload,
   })
     .setProtectedHeader({ alg: "ES256", typ: "kb+jwt" })
@@ -585,6 +586,65 @@ describe("CS-02 verifier response validation (Phase 4)", () => {
         enforced: false,
       });
     });
+
+    it("rejects a wrong key-binding nonce after accepting a matched valid presentation", async () => {
+      const keys = await keyMaterial();
+      const args = { sessionNonce:"nonce-1", clientId:"x509_san_dns:verifier.example",
+        credQuery:{id:"cmwallet",format:"dc+sd-jwt",meta:{vct_values:["test"]},claims:[{path:["family_name"]}]},
+        options:{strict:true,issuerVerificationJwk:keys.issuerPublicJwk,rejectUnsolicitedDisclosures:true} };
+      expect((await validateCs02SdJwtPresentation({...args,sdJwt:await buildSdJwtPresentation(keys)})).ok).to.equal(true);
+      let failure;
+      try { await validateCs02SdJwtPresentation({...args,sdJwt:await buildSdJwtPresentation({...keys,kbPayload:{nonce:"other-nonce"}})}); }
+      catch (error) { failure=error; }
+      expect(failure).to.be.instanceOf(Cs02VerifierResponseError);
+      expect(failure.message).to.match(/nonce/i);
+    });
+
+    it("rejects an invalid key-binding signature after accepting a matched valid presentation", async () => {
+      const keys = await keyMaterial();
+      const other = await jose.generateKeyPair("ES256",{extractable:true});
+      const args = { sessionNonce:"nonce-1", clientId:"x509_san_dns:verifier.example",
+        credQuery:{id:"cmwallet",format:"dc+sd-jwt",meta:{vct_values:["test"]},claims:[{path:["family_name"]}]},
+        options:{strict:true,issuerVerificationJwk:keys.issuerPublicJwk,rejectUnsolicitedDisclosures:true} };
+      expect((await validateCs02SdJwtPresentation({...args,sdJwt:await buildSdJwtPresentation(keys)})).ok).to.equal(true);
+      let failure;
+      try { await validateCs02SdJwtPresentation({...args,sdJwt:await buildSdJwtPresentation({...keys,holderPrivateJwk:await jose.exportJWK(other.privateKey)})}); }
+      catch (error) { failure=error; }
+      expect(failure).to.be.instanceOf(Cs02VerifierResponseError);
+      expect(failure.message).to.match(/signature|key.binding/i);
+    });
+
+    for (const fault of ["wrong-nonce", "invalid-signature"]) {
+      it(`rejects ${fault} inside a valid encrypted response after a matching control`, async () => {
+        const keys = await keyMaterial();
+        const other = await jose.generateKeyPair("ES256",{extractable:true});
+        const encryption = await jose.generateKeyPair("ECDH-ES",{crv:"P-256"});
+        const encryptionJwk = {...await jose.exportJWK(encryption.publicKey), kid:"enc-1", use:"enc", alg:"ECDH-ES"};
+        const session = {response_mode:"direct_post.jwt",state:"state-1",nonce:"nonce-1",client_id:"x509_san_dns:verifier.example",encryption_key:encryptionJwk};
+        const credQuery = {id:"cmwallet",format:"dc+sd-jwt",meta:{vct_values:["test"]},claims:[{path:["family_name"]}]};
+        const query = {credentials:[credQuery]};
+        async function verify(presentation) {
+          const response = await new jose.EncryptJWT({vp_token:{cmwallet:[presentation]},state:session.state})
+            .setProtectedHeader({alg:"ECDH-ES",enc:"A256GCM",kid:"enc-1"}).encrypt(encryption.publicKey);
+          const body = {response};
+          validateCs02ResponseSubmission(body,session,{strict:true});
+          const unwrapped = await unwrapOpenid4VpAuthorizationResponse(body,session,{strict:true,
+            loadDecryptionKey:()=>encryption.privateKey,
+            decrypt:async (jwe,key) => (await jose.jwtDecrypt(jwe,key)).payload});
+          const token = validateCs02DcqlVpTokenResponse(unwrapped.vp_token,query,{strict:true});
+          return validateCs02SdJwtEntriesInVpToken(token,query,{session,computeSdHash:token => {
+            const parts=token.split("~"); parts.pop();
+            return createHash("sha256").update(parts.join("~")+"~","ascii").digest("base64url");
+          }},{strict:true,issuerVerificationJwk:keys.issuerPublicJwk,rejectUnsolicitedDisclosures:true});
+        }
+        expect(await verify(await buildSdJwtPresentation(keys))).to.have.length(1);
+        const changes = fault === "wrong-nonce" ? {kbPayload:{nonce:"other-nonce"}} : {holderPrivateJwk:await jose.exportJWK(other.privateKey)};
+        let failure;
+        try { await verify(await buildSdJwtPresentation({...keys,...changes})); } catch(error) { failure=error; }
+        expect(failure).to.be.instanceOf(Cs02VerifierResponseError);
+        expect(failure.errorCode).to.equal(fault === "wrong-nonce" ? "invalid_nonce" : "invalid_key_binding_jwt");
+      });
+    }
 
     it("rejects an unexpired SD-JWT presentation whose status bit is INVALID", async () => {
       const keys = await keyMaterial();

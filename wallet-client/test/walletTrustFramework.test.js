@@ -602,6 +602,12 @@ describe("wallet registration certificate request boundary", () => {
     let failure; try { await check(payload); } catch (error) { failure = error; }
     expect(failure?.message).to.include(message);
   }
+  it("records missing registration separately from other registration failures", async () => {
+    const payload = await request();
+    delete payload.verifier_info;
+    const failure = await check(payload).catch(error => error);
+    expect(failure.rule).to.equal("missing-verifier-info");
+  });
   it("accepts an authenticated CS-02 verifier_info array with matching scope", async () => {
     expect((await check(await request())).trusted).to.equal(true);
   });

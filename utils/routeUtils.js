@@ -1,3 +1,4 @@
+import { assertX509SanDnsLeafMatchesClientId } from "./cs02ClientIdBinding.js";
 import { resolveScaUserRpUrl } from "./scaUserAudience.js";
 import fs from "fs";
 import { v4 as uuidv4 } from "uuid";
@@ -136,6 +137,7 @@ export function createPreAuthSessionData({
     ...additionalProps,
     ...(requestedCredentialConfigurationIds.length ? { requestedCredentialConfigurationIds } : {}),
     ...(credentialType ? { credentialConfigurationId: credentialType } : {}),
+    ...(credentialType === "urn:eu.europa.ec.eudi:pid:1" ? { cs01ClientAttestationRequired: true } : {}),
     ...(requiresWua ? { requiresWua: true } : {}),
     ...(trustFramework === true ? { trustPolicy: { mode: "webuild", profile: "webuild-wp4-pilot" } } : {}),
   });
@@ -1305,6 +1307,7 @@ export async function generateVPRequest(params) {
     cs07CredentialStatusCheck,
     cs07EncryptionKey,
     trustPolicy = null,
+    minimum = false, fault,
     wrprcScenario = null,
     invocationScheme,
   } = params;
@@ -1322,12 +1325,17 @@ export async function generateVPRequest(params) {
     || (cs02StrictMode && !cs03Signing);
   // Trust policy controls validation, never the WE BUILD verifier identity.
   const verifierSigningMaterial = useConfiguredWrpac ? loadTrustFrameworkVerifierMaterial() : null;
-  const effectiveClientId = resolveCs02PresentationClientId({
+  let effectiveClientId = resolveCs02PresentationClientId({
     clientId,
     cs03Signing,
     strict: cs02StrictMode || cs07DcApi,
     verifierSigningMaterial,
   });
+
+  if (fault === "client-id-x509-san-dns") {
+    effectiveClientId = "x509_san_dns:" + new URL(serverURL).hostname;
+    assertX509SanDnsLeafMatchesClientId(effectiveClientId, certificateFromX5c(verifierSigningMaterial.certChain));
+  }
 
   if (cs02StrictMode) {
     effectivePresentationDefinition = null;
@@ -1351,7 +1359,7 @@ export async function generateVPRequest(params) {
   });
 
   const nonce = generateNonce(CONFIG.DEFAULT_NONCE_LENGTH);
-  const state = generateNonce(CONFIG.DEFAULT_NONCE_LENGTH);
+  const state = minimum ? null : generateNonce(CONFIG.DEFAULT_NONCE_LENGTH);
   const resolvedCs07Origin = cs07DcApi
     ? (cs07VerifierOrigin || resolveCs07VerifierOrigin({ serverURL }))
     : null;
@@ -1368,6 +1376,8 @@ export async function generateVPRequest(params) {
     nonce,
     response_mode: responseMode,
     state: cs07DcApi ? null : state,
+    ...(minimum && { minimum: true }),
+    ...(fault && { fault }),
     jar_alg: jarAlg || CONFIG.DEFAULT_JAR_ALG,
     client_id: effectiveClientId,
     verifier_signing_profile: "raidiam",
@@ -1400,7 +1410,7 @@ export async function generateVPRequest(params) {
       certificatePem: certificateFromX5c(verifierSigningMaterial.certChain), session: sessionData,
     });
     sessionData.wrprcSelection = selected.selection;
-    sessionData.verifier_info = selected.verifierInfo;
+    sessionData.verifier_info = vpRegistrationInfo(sessionData, selected.verifierInfo);
     sessionData.registrationCertificateTrust = selected.trustDecision;
   } else if (cs02StrictMode && cs03Signing) {
     if (!verifierSigningMaterial) throw new Error("CS-02 registrar dataset requires WRPAC signing material");
@@ -1519,6 +1529,7 @@ export async function generateVPRequest(params) {
     resolvedCs07Origin,
     verifierSigningMaterial,
     sessionData.verifier_info || null,
+    { omitState: minimum, fault },
   );
   await logInfo(sessionId, "VP request JWT built successfully");
 
@@ -1613,6 +1624,7 @@ export async function processVPRequest(params) {
         : loadTrustFrameworkVerifierMaterial())
       : null;
 
+    if (vpSession.fault && process.env.ITB_FAULTS_ENABLED !== "true") throw new Error("ITB faults disabled");
     let verifierInfo = null;
     if (isTrustFrameworkSession(vpSession)) {
       if (!trustSigningMaterial) throw new Error("WRPRC: trust-enabled requests require WRPAC signing material");
@@ -1620,7 +1632,7 @@ export async function processVPRequest(params) {
         selection: vpSession.wrprcSelection, query: vpSession.dcql_query,
         certificatePem: certificateFromX5c(trustSigningMaterial.certChain), session: vpSession,
       });
-      verifierInfo = validated.verifierInfo;
+      verifierInfo = vpRegistrationInfo(vpSession, validated.verifierInfo);
     } else if (isVerifierCs02StrictMode() && vpSession.cs03_signing) {
       if (!trustSigningMaterial) throw new Error("CS-02 registrar dataset requires WRPAC signing material");
       verifierInfo = validatePinnedRegistrarDataset({
@@ -1652,6 +1664,7 @@ export async function processVPRequest(params) {
       null,
       trustSigningMaterial,
       verifierInfo,
+      { omitState: vpSession.minimum, fault: vpSession.fault },
     );
     
     await logInfo(sessionId, "VP request JWT built successfully", {
@@ -1664,6 +1677,10 @@ export async function processVPRequest(params) {
     });
     
     await logInfo(sessionId, "VP request processing completed successfully");
+    if (vpSession.fault === "unsigned-request") {
+      const header = { ...jose.decodeProtectedHeader(vpRequestJWT), alg: "none" };
+      return { jwt: new jose.UnsecuredJWT(jose.decodeJwt(vpRequestJWT)).encode(header), status: 200 };
+    }
     return { jwt: vpRequestJWT, status: 200 };
   } catch (error) {
     logUtilityError("processVPRequest", error);
@@ -2230,7 +2247,8 @@ export function proofKeyMatchesAnyAttestedKey(proofPublicKeyJwk, attestationPayl
 // Dedicated mock approval credential. Its holder key authorizes test signing operations.
 export const QES_APPROVAL_DCQL_QUERY = {
   credentials: [{ id: "qes-approval-01", format: "dc+sd-jwt",
-    meta: { vct_values: ["urn:webuild:itb:test:qes-approval:1"] } }],
+    meta: { vct_values: ["urn:webuild:itb:test:qes-approval:1"] },
+    claims: [{ path: ["credentialId"] }] }],
 };
 
 export function createQesApprovalTransactionData() {
@@ -2242,4 +2260,13 @@ export function createQesApprovalTransactionData() {
     documentInfos: [{ label: "ITB Test Contract", hash: "sTOgwOm+474gFj0q0x1iSNspKqbcse4IeiqlDg/HWuI=", hashType: "sodr" }],
     hashAlgorithmOID: "2.16.840.1.101.3.4.2.1",
   };
+}
+
+// Always validate pinned material first. Only the emitted representation varies.
+function vpRegistrationInfo(session, info) {
+  if (session.fault === "missing-verifier-info") return null;
+  if (!session.minimum) return info;
+  const certificates = info.filter(entry => entry.format === "registration_cert");
+  if (certificates.length !== 1) throw new Error("WRPRC required for minimum request");
+  return certificates;
 }

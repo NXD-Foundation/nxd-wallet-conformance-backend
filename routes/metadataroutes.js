@@ -1,8 +1,8 @@
+import { isMinimum, minimumUrl, minimumCredentialMetadata, minimumAuthorizationMetadata, profileForAuthorizationServer, advertisedAuthorizationServers } from "../utils/minimumIssuer.js";
 import express from "express";
 import fs from "fs";
 import { pemToJWK } from "../utils/cryptoUtils.js";
-import { signCredentialIssuerMetadataFromConfiguredP12, signCredentialIssuerMetadata, excludeSelfSignedRoots } from "../utils/issuerMetadataSigning.js";
-import { loadProfileCredentialSigningMaterial } from "../utils/issuerProfileSigning.js";
+import { signIssuerMetadataWithWrpac } from "../utils/issuerMetadataSigning.js";
 import { getIssuerProfile, profileIssuerUrl } from "../utils/issuerProfiles.js";
 import { PROXY_PATH } from "../utils/routeUtils.js";
 import { buildStrictCs02ClientMetadata } from "../utils/cs02TrustPolicy.js";
@@ -93,15 +93,22 @@ metadataRouter.get(
     const rawSuffix = req.params?.suffix || "";
     const normalizedSuffix = rawSuffix.replace(/^\/+/, "");
 
-    // If the suffix matches PROXY_PATH, don't add it again since SERVER_URL already includes it
+    // Avoid duplicating the public issuer path even when PROXY_PATH is unset.
     const serverURL = getServerURL();
     const publicPath = new URL(serverURL).pathname.replace(/^\/+|\/+$/g, "");
     const prefix = [publicPath, "issuer"].filter(Boolean).join("/") + "/";
     const profileId = normalizedSuffix.startsWith(prefix) ? normalizedSuffix.slice(prefix.length) : null;
+    if (isMinimum(profileId)) {
+      if (Object.hasOwn(req.query, "fault")) return res.sendStatus(400);
+      const issuer = minimumUrl(serverURL, profileId);
+      const metadata = minimumCredentialMetadata(issuer);
+      if (profileId === "single-as" || profileId === "multiple-as") metadata.authorization_servers = advertisedAuthorizationServers(serverURL, profileId);
+      return sendIssuerMetadata(req, res, metadata);
+    }
     if (profileId !== null && !getIssuerProfile(profileId)) return res.sendStatus(404);
     const profile = profileId !== null ? getIssuerProfile(profileId) : null;
     if (profile && process.env.ISSUER_PROFILES_ENABLED !== "true") return res.status(503).json({ error: "temporarily_unavailable", error_description: "Issuer profiles are not enabled" });
-    const issuerBase = profile ? profileIssuerUrl(serverURL, profileId) : (normalizedSuffix && normalizedSuffix !== PROXY_PATH) ? `${serverURL}/${normalizedSuffix}` : serverURL;
+    const issuerBase = profile ? profileIssuerUrl(serverURL, profileId) : (normalizedSuffix && normalizedSuffix !== PROXY_PATH && normalizedSuffix !== publicPath) ? `${serverURL}/${normalizedSuffix}` : serverURL;
     const issuerConfig = structuredClone(JSON.parse(fs.readFileSync("./data/issuer-config.json", "utf-8")));
 
     issuerConfig.credential_issuer = issuerBase;
@@ -130,21 +137,14 @@ metadataRouter.get(
       console.warn("Warning: batch_credential_endpoint is part of issuerConfig but removed from spec draft -14. Consider removing from data/issuer-config.json");
     }
 
+    return sendIssuerMetadata(req, res, issuerConfig, profileId);
+  }
+);
+
+async function sendIssuerMetadata(req, res, issuerConfig, profileId = null) {
     if (acceptsSignedIssuerMetadata(req)) {
       try {
-        let signedMetadata;
-        if (profile) {
-          const name = profileId.toUpperCase().replaceAll("-", "_");
-          const material = loadProfileCredentialSigningMaterial(profileId, {
-            // By default, sign metadata with the same IdUnion role certificate
-            // advertised for this issuer profile. Deployments with a distinct
-            // access certificate can override these paths explicitly.
-            certPath: process.env[`ISSUER_${name}_ACCESS_CERT_PATH`] || undefined,
-            keyPath: process.env[`ISSUER_${name}_ACCESS_KEY_PATH`] || undefined,
-          });
-          const x5c = excludeSelfSignedRoots(material.x5c);
-          signedMetadata = await signCredentialIssuerMetadata(issuerConfig, { privateKeyPkcs8: material.privateKeyPem, certChain: x5c });
-        } else signedMetadata = await signCredentialIssuerMetadataFromConfiguredP12(issuerConfig);
+        const signedMetadata = await signIssuerMetadataWithWrpac(issuerConfig, profileId);
         return res.type("application/jwt").send(signedMetadata);
       } catch (error) {
         console.error("Unable to produce signed Credential Issuer metadata:", error.message);
@@ -156,8 +156,7 @@ metadataRouter.get(
     }
 
     res.type("application/json").send(issuerConfig);
-  }
-);
+}
 
 /**
  * Authorization Server Metadata
@@ -165,18 +164,32 @@ metadataRouter.get(
 metadataRouter.get(
   [
     "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-authorization-server/:suffix(*)",
+    "/oauth-authorization-server/:suffix(*)",
+    "/openid-configuration/:suffix(*)",
     "/.well-known/openid-configuration",
     "/.well-known/openid-configuration/:suffix(*)",
     "/oauth-authorization-server/rfc-issuer", //this is required in case the issuer is behind a reverse proxy: see https://www.rfc-editor.org/rfc/rfc8414.html
   ],
   async (req, res) => {
     const serverURL = getServerURL();
-    oauthConfig.issuer = serverURL;
-    oauthConfig.authorization_endpoint = serverURL + "/authorize";
-    oauthConfig.pushed_authorization_request_endpoint = serverURL + "/par";
-    oauthConfig.token_endpoint = serverURL + "/token_endpoint";
-    oauthConfig.jwks_uri = serverURL + "/jwks";
-    res.type("application/json").send(oauthConfig);
+    const suffix = req.params.suffix || "";
+    const id = suffix.split("/").at(-1);
+    const prefix = new URL(serverURL).pathname.replace(/^\/+|\/+$/g, "");
+    if (profileForAuthorizationServer(id)) {
+      if (suffix !== [prefix, "issuer", id].filter(Boolean).join("/")) return res.sendStatus(404);
+      if (Object.hasOwn(req.query, "fault")) return res.sendStatus(400);
+      return res.json(minimumAuthorizationMetadata(serverURL, id));
+    }
+    if (suffix && suffix !== prefix && req.path.includes("oauth-authorization-server")) return res.sendStatus(404);
+    res.json({
+      ...oauthConfig,
+      issuer: serverURL,
+      authorization_endpoint: serverURL + "/authorize",
+      pushed_authorization_request_endpoint: serverURL + "/par",
+      token_endpoint: serverURL + "/token_endpoint",
+      jwks_uri: serverURL + "/jwks",
+    });
   }
 );
 
@@ -211,7 +224,8 @@ metadataRouter.get(["/client-metadata", "/client-metadata/cs02", "/client-metada
 be removed before inserting /.well-known/ and the well-known URI suffix between the host component and the path component.
 */
 metadataRouter.get(
-  ["/.well-known/jwt-vc-issuer", "/.well-known/jwt-vc-issuer/rfc-issuer", "/jwt-vc-issuer/rfc-issuer"  ],
+  ["/.well-known/jwt-vc-issuer", "/.well-known/jwt-vc-issuer/rfc-issuer", "/jwt-vc-issuer/rfc-issuer",
+    "/.well-known/jwt-vc-issuer/:suffix(*)", "/jwt-vc-issuer/:suffix(*)"],
   
   /*
   issuer:  REQUIRED. The Issuer identifier, which MUST be identical to the iss value in the JWT. 
@@ -223,8 +237,13 @@ which contains the Issuer's public keys. The value of this field MUST be a JSON 
   
   async (req, res) => {
     const serverURL = getServerURL();
+    const suffix = req.params.suffix;
+    const profile = suffix?.split("/").at(-1);
+    if (suffix && (!isMinimum(profile) || "/" + suffix !== new URL(minimumUrl(serverURL, profile)).pathname)) {
+      return res.sendStatus(404);
+    }
     const metadata ={
-      issuer: serverURL,
+      issuer: suffix ? minimumUrl(serverURL, profile) : serverURL,
       jwks : {
         keys: [
           { ...jwks, kid: defaultSigningKid, use: "sig" },

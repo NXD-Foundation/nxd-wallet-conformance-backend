@@ -19,7 +19,7 @@ import {
   createOAuthClientAttestationPopJwt,
   pemCertificateChainToX5c,
 } from "./crypto.js";
-import { assertOutboundClientIdAligned } from "./walletClientId.js";
+import { assertOutboundClientIdAligned, isMastercardServer, MASTERCARD_CLIENT_ID } from "./walletClientId.js";
 import { isWebuildCs01Profile } from "./profile.js";
 import {
   allocateWuaStatusMaintenance,
@@ -233,6 +233,12 @@ async function createLocalKeyWalletUnitAttestationClientAuth({
 }) {
   const cnfKeys = cnfKeyPair || (await ensureOrCreateEcKeyPair(keyPath, alg));
   const { privateJwk, publicJwk } = cnfKeys;
+  const mastercard = clientId === MASTERCARD_CLIENT_ID || isMastercardServer(endpointAudience);
+  const configured = process.env.WALLET_WIA_TTL_SECONDS?.trim();
+  const ttlSeconds = configured ? Number(configured) : (mastercard || !cs01 ? 300 : CS01_WIA_TTL_SECONDS);
+  if (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || (configured && ttlSeconds > 300)) {
+    throw new AttestationSourceError("WALLET_WIA_TTL_SECONDS must be an integer from 1 to 300");
+  }
   let attestationJwt = reuseAttestationJwt || null;
   let attestationJti = null;
   if (attestationJwt) {
@@ -245,8 +251,16 @@ async function createLocalKeyWalletUnitAttestationClientAuth({
     if (!publicJwkMatches(reusedPayload?.cnf?.jwk, publicJwk)) {
       throw new AttestationSourceError("Reused WIA cnf.jwk does not match the session client key");
     }
-    attestationJti = reusedPayload?.jti || null;
-  } else {
+    const { exp, iat } = reusedPayload;
+    const now = Math.floor(Date.now() / 1000);
+    if (!Number.isSafeInteger(exp) || !Number.isSafeInteger(iat) ||
+        iat > now || exp <= now + 1 || exp - iat > ttlSeconds) {
+      attestationJwt = null;
+    } else {
+      attestationJti = reusedPayload.jti || null;
+    }
+  }
+  if (!attestationJwt) {
     const now = Math.floor(Date.now() / 1000);
     const walletProvider = cs01 ? loadWalletProviderFixtureMaterial() : null;
     const clientStatus = cs01 ? await allocateWuaStatusMaintenance({ kind: "wia", now }) : null;
@@ -259,7 +273,7 @@ async function createLocalKeyWalletUnitAttestationClientAuth({
       audience: endpointAudience,
       cnfJwk: publicJwk,
       alg,
-      ttlSeconds: cs01 ? CS01_WIA_TTL_SECONDS : 300,
+      ttlSeconds,
       includeJwkHeader: !cs01,
       headerParams: cs01 ? { x5c: walletProvider.x5c } : null,
       extraClaims: cs01

@@ -36,6 +36,8 @@ ITB+ scenarios exercise against. Protocol checks are implemented in this
 codebase as well: the issuer, the verifier, and `wallet-client/` perform them,
 and an ITB suite drives those implementations.
 
+The minimum-profile and negative-test implementation tracks configured case coverage in [the conformance inventory](conformance/README.md). The inventory distinguishes configured cases from execution evidence and records remaining gaps. `single-as` and `multiple-as` advertise authorization servers on paths distinct from the credential issuer; only the selected path can complete that session. `MIN-VCI-003` is the code grant on `minimum-preauth`, scored only when `MIN-VCI-001` has shown the code-only profile. Historical `VCI-006` and `VCI-008` stay runnable and do not count as current positive evidence. A capability is `not-applicable` only when `ITB_CAPABILITIES` sets it false.
+
 ### ITB+ test case definitions
 
 The ITB+ test case definitions are maintained in the companion Java repository
@@ -131,6 +133,10 @@ accept its omission and preserve it when supplied for compatibility. `state`
 and PKCE requirements remain in place; credential-proof and DPoP nonces retain
 their separate validation rules. The checked-in CS-01 snapshot predates this clarification.
 
+New pre-authorized sessions for `urn:eu.europa.ec.eudi:pid:1` require WIA client authentication at the token endpoint. Other credentials and previously stored sessions retain their configured policy.
+
+The authorization endpoint requires a nonblank pushed request URI and rejects direct authorization requests, following CS-01 §7.3.
+
 Issuer PAR requests are shared in Redis under `par-requests:<request_uri>`
 with the advertised 90-second TTL, so browser authorization can reach a
 different issuer worker. All workers must use the same Redis database.
@@ -175,8 +181,8 @@ CRLs only; OCSP-only certificates fail closed pending OCSP support. The
 CRL reader supports HTTP distribution points (authenticity is established by
 the issuer signature), and verifies using the CRL signature algorithm rather
 than the algorithm used to sign the issuer certificate.
-The checked-in WRPAC therefore cannot pass these stricter checks and needs CA
-reissuance with the appropriate profile and available revocation service.
+The legacy `certs/we-build-wrpac.pem` lacks revocation endpoints. Use the
+Raidiam WRPAC for signed issuer metadata and WE BUILD requests.
 
 WE BUILD trust-framework documentation is snapshotted in
 [`docs/trust/`](./trust/SOURCE.md) from
@@ -409,15 +415,10 @@ media types it supports. Every conforming issuer MUST support unsigned
   the client advertises that media type. The JWT uses
   `typ=openidvci-issuer-metadata+jwt`, includes the complete X.509 `x5c`
   chain, and has `sub` equal to `credential_issuer` plus `iat`.
-- Signed metadata is produced with the same WE-BUILD verifier P12 and loading
-  policy as VP-request signing. Set `WEBUILD_P12_PASSWORD` when the P12 does
-  not use the existing `webuild` default and, when the file is not at
-  `certs/WE-BUILD-Verifier.p12`, set
-  `ISSUER_METADATA_SIGNING_P12_PATH`. An explicitly configured bundle
-  supplies its own `x5c` chain. The legacy default still uses the verifier CA
-  configuration. The chain must be trusted by the wallet
-  as a Wallet Relying Party Access certificate; a successful verifier
-  registration alone is not sufficient evidence of that role.
+- Signed issuer metadata uses the shared Raidiam WRPAC and issuing CA.
+  Profile-specific access overrides are documented in [certificate setup](../certs/README.md).
+  The credential signing keys remain separate. The wallet verifies the access
+  chain against the authenticated provider list and checks revocation.
 - OpenID4VCI does not require an OAuth Authorization Server metadata
 `scopes_supported` array to contain `openid` for credential issuance. Treat
 credential issuer `credential_configurations_supported[*].scope` values as
@@ -916,8 +917,7 @@ deliberately separate:
 - `x509EC/ec_private_pkcs8.key` is the verifier response-encryption private
   key. It must match the EC P-256 `use=enc` JWK in `data/verifier-config.json`
   and `x509EC/client_certificate.crt`.
-- `certs/WE-BUILD-Verifier.p12` is the X.509 verifier/JAR and signed issuer
-  metadata signing material. `certs/pidissuerca02_eu.pem` is the CA used to
+- `certs/WE-BUILD-Verifier.p12` remains available for legacy verifier requests. `certs/pidissuerca02_eu.pem` is the CA used to
   extend the JAR `x5c` chain. It is not a trust-decision anchor.
 - Explicit `trustFramework=true` verifier requests, CS-03, and CS-07
   are signed with the Raidiam sandbox WRPAC

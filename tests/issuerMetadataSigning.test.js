@@ -1,14 +1,13 @@
 import { expect } from "chai";
 import crypto from "crypto";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import * as jose from "jose";
 import express from "express";
 import request from "supertest";
 import metadataRouter from "../routes/metadataroutes.js";
 import {
+  signIssuerMetadataWithWrpac,
+  excludeSelfSignedRoots,
   SIGNED_ISSUER_METADATA_TYP,
   signCredentialIssuerMetadata,
 } from "../utils/issuerMetadataSigning.js";
@@ -51,78 +50,62 @@ describe("signed Credential Issuer metadata", () => {
     expect(response.body.credential_issuer).to.be.a("string");
   });
 
-  it("publishes the configured metadata WRPAC without adding the legacy verifier CA", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "issuer-metadata-wrpac-"));
-    const p12Path = join(directory, "metadata.p12");
-    const leafPath = join(directory, "leaf.pem");
-    const originalPath = process.env.ISSUER_METADATA_SIGNING_P12_PATH;
-    const app = express();
-    app.use("/", metadataRouter);
+  for (const profile of ["", "minimum-preauth", "pid", "eaa", "pub-eaa", "qeaa"]) {
+    it(`signs ${profile || "default"} discovery with the Raidiam access chain`, async () => {
+      const old = process.env.ISSUER_PROFILES_ENABLED;
+      const url = process.env.SERVER_URL;
+      try {
+        process.env.ISSUER_PROFILES_ENABLED = "true";
+        process.env.SERVER_URL = "https://dev-i4mlab.aegean.gr/rfc-issuer";
+        const suffix = profile ? "/issuer/" + profile : "";
+        const response = await request(express().use(metadataRouter))
+          .get("/.well-known/openid-credential-issuer/rfc-issuer" + suffix)
+          .set("Accept", "application/jwt").expect(200);
+        const chain = jose.decodeProtectedHeader(response.text).x5c;
+        expect(chain).to.have.length(2);
+        const [leaf, ca] = chain.map(der => new crypto.X509Certificate(Buffer.from(der, "base64")));
+        expect(ca.subject).to.include("EUDI Sandbox Issuing CA - G1");
+        expect(leaf.verify(ca.publicKey)).to.equal(true);
+        const { payload } = await jose.jwtVerify(response.text, leaf.publicKey, { algorithms: ["ES256"] });
+        expect(payload.sub).to.equal(process.env.SERVER_URL + suffix);
+        expect(payload.credential_issuer).to.equal(payload.sub);
+      } finally {
+        if (old === undefined) delete process.env.ISSUER_PROFILES_ENABLED;
+        else process.env.ISSUER_PROFILES_ENABLED = old;
+        if (url === undefined) delete process.env.SERVER_URL;
+        else process.env.SERVER_URL = url;
+      }
+    });
+  }
 
+  it("honours explicit access overrides without reverting to a role key", async () => {
+    const old = process.env.ISSUER_PID_ACCESS_KEY_PATH;
     try {
-      const certificate = new crypto.X509Certificate(readFileSync("certs/we-build-wrpac.pem"));
-      writeFileSync(leafPath, certificate.toString());
-      execFileSync("openssl", ["pkcs12", "-export", "-in", leafPath,
-        "-inkey", "certs/dev-i4mlab.aegean.gr.key.pem", "-out", p12Path,
-        "-passout", "env:WEBUILD_P12_PASS"], {
-        env: { ...process.env, WEBUILD_P12_PASS: process.env.WEBUILD_P12_PASSWORD || "webuild" },
-      });
-      process.env.ISSUER_METADATA_SIGNING_P12_PATH = p12Path;
-      const response = await request(app)
-        .get("/.well-known/openid-credential-issuer")
-        .set("Accept", "application/jwt")
-        .expect(200);
-      const { protectedHeader, payload } = await jose.jwtVerify(response.text, certificate.publicKey);
-      expect(protectedHeader.x5c).to.deep.equal([certificate.raw.toString("base64")]);
-      expect(payload.sub).to.equal(payload.credential_issuer);
+      process.env.ISSUER_PID_ACCESS_KEY_PATH = "certs/missing-access.key";
+      let error;
+      try {
+        await signIssuerMetadataWithWrpac(metadata, "pid");
+      } catch (e) {
+        error = e;
+      }
+      expect(error?.message).to.include("missing-access.key");
     } finally {
-      if (originalPath === undefined) delete process.env.ISSUER_METADATA_SIGNING_P12_PATH;
-      else process.env.ISSUER_METADATA_SIGNING_P12_PATH = originalPath;
-      rmSync(directory, { recursive: true, force: true });
+      if (old === undefined) delete process.env.ISSUER_PID_ACCESS_KEY_PATH;
+      else process.env.ISSUER_PID_ACCESS_KEY_PATH = old;
     }
   });
 
-  it("omits a self-signed root from root-level trust-framework metadata x5c", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "issuer-metadata-root-filter-"));
-    const rootKeyPath = join(directory, "root.key");
-    const rootCertPath = join(directory, "root.pem");
-    const leafPath = join(directory, "leaf.pem");
-    const chainPath = join(directory, "chain.pem");
-    const keyPath = join(directory, "leaf.key");
-    const p12Path = join(directory, "metadata.p12");
-    const originalPath = process.env.ISSUER_METADATA_SIGNING_P12_PATH;
-    const app = express();
-    app.use("/", metadataRouter);
-
-    try {
-      execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-        "-nodes", "-keyout", rootKeyPath, "-out", rootCertPath, "-subj", "/CN=Test Trust Root", "-days", "1"]);
-      const leafCertificate = new crypto.X509Certificate(readFileSync("certs/we-build-wrpac.pem"));
-      writeFileSync(leafPath, leafCertificate.toString());
-      writeFileSync(keyPath, readFileSync("certs/dev-i4mlab.aegean.gr.key.pem"));
-      writeFileSync(chainPath, `${readFileSync(leafPath, "utf8")}\n${readFileSync(rootCertPath, "utf8")}`);
-      execFileSync("openssl", ["pkcs12", "-export", "-in", chainPath, "-inkey", keyPath, "-out", p12Path, "-passout", "pass:webuild"]);
-      process.env.ISSUER_METADATA_SIGNING_P12_PATH = p12Path;
-
-      const response = await request(app)
-        .get("/.well-known/openid-credential-issuer")
-        .set("Accept", "application/jwt")
-        .expect(200);
-      const header = jose.decodeProtectedHeader(response.text);
-      const leaf = new crypto.X509Certificate(Buffer.from(header.x5c[0], "base64"));
-      await jose.jwtVerify(response.text, leaf.publicKey);
-      expect(header.x5c).to.have.length(1);
-      expect(leaf.fingerprint256).to.equal(leafCertificate.fingerprint256);
-    } finally {
-      if (originalPath === undefined) delete process.env.ISSUER_METADATA_SIGNING_P12_PATH;
-      else process.env.ISSUER_METADATA_SIGNING_P12_PATH = originalPath;
-      rmSync(directory, { recursive: true, force: true });
-    }
+  it("removes self-signed roots from metadata chains", () => {
+    const chain = readFileSync("certs/we-build-wrpac.pem", "utf8")
+      .match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)
+      .map(pem => new crypto.X509Certificate(pem).raw.toString("base64"));
+    expect(chain.length).to.be.greaterThan(1);
+    expect(excludeSelfSignedRoots(chain)).to.deep.equal([chain[0]]);
   });
 
   it("does not downgrade JWT metadata requests when signing is unavailable", async () => {
-    const originalPath = process.env.ISSUER_METADATA_SIGNING_P12_PATH;
-    process.env.ISSUER_METADATA_SIGNING_P12_PATH = "certs/does-not-exist.p12";
+    const originalPath = process.env.TRUST_WRPAC_KEY_PATH;
+    process.env.TRUST_WRPAC_KEY_PATH = "certs/does-not-exist.key";
     const app = express();
     app.use("/", metadataRouter);
 
@@ -134,8 +117,8 @@ describe("signed Credential Issuer metadata", () => {
       expect(response.headers["content-type"]).to.include("application/json");
       expect(response.body.error).to.equal("temporarily_unavailable");
     } finally {
-      if (originalPath === undefined) delete process.env.ISSUER_METADATA_SIGNING_P12_PATH;
-      else process.env.ISSUER_METADATA_SIGNING_P12_PATH = originalPath;
+      if (originalPath === undefined) delete process.env.TRUST_WRPAC_KEY_PATH;
+      else process.env.TRUST_WRPAC_KEY_PATH = originalPath;
     }
   });
 });

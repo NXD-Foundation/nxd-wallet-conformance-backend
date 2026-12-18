@@ -67,7 +67,7 @@ describe("pilot issuer profiles", () => {
       expect(result.payload.credential_issuer).to.equal(result.payload.sub);
       expect(result.payload.credential_configurations_supported).to.have.property("urn:eu.europa.ec.eudi:pid:1");
       expect(result.payload.credential_configurations_supported).not.to.have.property("PhotoID");
-      expect(cert.serialNumber).to.equal("391F6DEAF83D8589D8930BF2BF9FF403");
+      expect(cert.issuer).to.include("EUDI Sandbox Issuing CA - G1");
     } finally {
       if (old === undefined) delete process.env.SERVER_URL; else process.env.SERVER_URL = old;
       if (oldEnabled === undefined) delete process.env.ISSUER_PROFILES_ENABLED; else process.env.ISSUER_PROFILES_ENABLED = oldEnabled;

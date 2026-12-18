@@ -1,3 +1,4 @@
+import { isMinimum, minimumUrl, minimumPid, selectedAuthorizationServer, authorizationServerIds, advertisedAuthorizationServers } from "../../utils/minimumIssuer.js";
 import express from "express";
 import { v4 as uuidv4 } from "uuid";
 import {
@@ -64,11 +65,24 @@ vciStandardRouter.get("/vci/offer", async (req, res) => {
     const signatureType = req.query.signature_type || getSignatureType(req);
     const profileId = req.query.issuer_profile;
     if (profileId) {
-      if (process.env.ISSUER_PROFILES_ENABLED !== "true") return res.status(503).json({ error: "temporarily_unavailable", error_description: "Issuer profiles are not enabled" });
-      try { assertProfileCredential(profileId, credentialType); } catch (error) { return res.status(400).json({ error: "invalid_request", error_description: error.message }); }
+      const minimum = isMinimum(profileId);
+      const allowedFaults = { "single-as": ["grant-authorization-server"], "multiple-as": ["grant-as-outside-list", "grant-as-missing"] };
+      const fault = req.query.fault;
+      if (Object.hasOwn(req.query, "fault") && (process.env.ITB_FAULTS_ENABLED !== "true" || typeof fault !== "string" || !allowedFaults[profileId]?.includes(fault))) {
+        return res.status(400).json({ error: "invalid_request" });
+      }
+      if (minimum && (credentialType !== minimumPid ||
+          credentialFormat !== "sd-jwt" || (flow === "pre_authorized_code" && (profileId === "minimum" || !txCodeRequired)))) {
+        return res.status(400).json({ error: "invalid_request" });
+      }
+      if (!minimum && process.env.ISSUER_PROFILES_ENABLED !== "true") return res.status(503).json({ error: "temporarily_unavailable", error_description: "Issuer profiles are not enabled" });
+      try { if (!minimum) assertProfileCredential(profileId, credentialType); } catch (error) { return res.status(400).json({ error: "invalid_request", error_description: error.message }); }
       if (!["authorization_code", "pre_authorized_code"].includes(flow)) return res.status(400).json({ error: "invalid_request", error_description: "Unsupported flow" });
       if (signatureType !== "x509") return res.status(400).json({ error: "invalid_request", error_description: "Profile issuance requires x509 signing" });
-      const extras = { ...issuanceSessionProps(req.query), issuerProfile: profileId, credentialConfigurationId: credentialType, requestedCredentialConfigurationIds: [credentialType] };
+      const binding = minimum
+        ? { protocolProfile: profileId, credentialIssuer: minimumUrl(SERVER_URL, profileId), authorizationServer: selectedAuthorizationServer(SERVER_URL, profileId), authorizationServerProfile: authorizationServerIds(profileId).at(-1) }
+        : { issuerProfile: profileId };
+      const extras = { ...issuanceSessionProps(req.query), ...binding, ...(fault && { offerFault: fault }), credentialConfigurationId: credentialType, requestedCredentialConfigurationIds: [credentialType] };
       const session = flow === "authorization_code"
         ? createCodeFlowSession("x509_san_dns", "code", true, false, "x509", extras)
         : createPreAuthSessionData({ signatureType: "x509", credentialType, txCodeRequired, additionalProps: extras });
@@ -192,13 +206,21 @@ vciStandardRouter.get("/vci/offer", async (req, res) => {
 
 vciStandardRouter.get("/issuer/:profile/offer/:id", async (req, res) => {
   const { profile, id } = req.params;
-  if (!getIssuerProfile(profile) || process.env.ISSUER_PROFILES_ENABLED !== "true") return res.sendStatus(404);
+  const minimum = isMinimum(profile);
+  if (minimum && Object.hasOwn(req.query, "fault")) return res.sendStatus(400);
+  if (!minimum && (!getIssuerProfile(profile) || process.env.ISSUER_PROFILES_ENABLED !== "true")) return res.sendStatus(404);
   const preAuth = await getPreAuthSession(id);
   const session = preAuth || await getCodeFlowSession(id);
-  if (!session || session.issuerProfile !== profile) return res.sendStatus(404);
-  try { assertProfileCredential(profile, session.credentialConfigurationId); } catch { return res.sendStatus(400); }
+  if (!session || (minimum ? session.protocolProfile : session.issuerProfile) !== profile) return res.sendStatus(404);
+  if (minimum && session.credentialConfigurationId !== minimumPid) return res.sendStatus(400);
+  try { if (!minimum) assertProfileCredential(profile, session.credentialConfigurationId); } catch { return res.sendStatus(400); }
   const config = createCredentialOfferConfig(session.credentialConfigurationId, id, preAuth?.txCodeRequired === true, preAuth ? undefined : "authorization_code");
-  config.credential_issuer = profileIssuerUrl(SERVER_URL, profile);
+  config.credential_issuer = minimum ? minimumUrl(SERVER_URL, profile) : profileIssuerUrl(SERVER_URL, profile);
+  const grant = Object.values(config.grants)[0];
+  if (profile === "multiple-as") grant.authorization_server = selectedAuthorizationServer(SERVER_URL, profile);
+  if (session.offerFault === "grant-authorization-server") grant.authorization_server = advertisedAuthorizationServers(SERVER_URL, profile)[0];
+  if (session.offerFault === "grant-as-outside-list") grant.authorization_server = "https://unlisted.invalid";
+  if (session.offerFault === "grant-as-missing") delete grant.authorization_server;
   return res.json(config);
 });
 

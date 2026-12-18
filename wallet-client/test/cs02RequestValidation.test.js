@@ -304,6 +304,14 @@ describe("CS-02 wallet request validation (Phase 1)", () => {
       expect(() => validateCs02JarPayload(payload, strictOptions())).to.throw(Cs02ValidationError);
     });
 
+    it("allows omitted state in an encrypted presentation request but rejects empty state", () => {
+      const payload = baseJarPayload({ response_mode: "direct_post.jwt" });
+      delete payload.state;
+      expect(() => validateCs02JarPayload(payload, strictOptions())).not.to.throw();
+      payload.state = "";
+      expect(() => validateCs02JarPayload(payload, strictOptions())).to.throw(/state/);
+    });
+
     it("requires state for CS-02 authorization requests", () => {
       const payload = baseJarPayload();
       delete payload.state;
@@ -540,6 +548,7 @@ describe("CS-02 wallet request validation (Phase 1)", () => {
         await validateAndVerifyCs02AuthorizationRequest(unsigned, { options: strictOptions() });
         expect.fail("expected unsigned JAR rejection");
       } catch (error) {
+        expect(error.rule).to.equal("unsigned-request");
         expect(error).to.be.instanceOf(Cs02ValidationError);
       }
     });

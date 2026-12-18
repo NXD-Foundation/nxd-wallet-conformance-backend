@@ -1,3 +1,4 @@
+import { matchesAuthorizationServer, matchesCredentialIssuer, minimumPid, protocolIssuer, protocolPaths, sessionAuthorizationServer } from "../../utils/minimumIssuer.js";
 import { withDpcCardDisplay } from "../../utils/dpcCardDisplay.js";
 import { assertProfileCredential, sessionIssuerUrl } from "../../utils/issuerProfiles.js";
 import express from "express";
@@ -249,7 +250,7 @@ async function respondInvalidNonceCredentialError(res, error, ctx) {
   };
   try {
     const refreshedNonce = generateNonce();
-    await storeNonce(refreshedNonce, NONCE_EXPIRES_IN);
+    await storeNonce(refreshedNonce, NONCE_EXPIRES_IN, sessionObject?.protocolProfile);
     if (sessionObject && sessionKey) {
       sessionObject.c_nonce = refreshedNonce;
       if (flowType === "code") {
@@ -648,7 +649,7 @@ const getSessionFromToken = async (token) => {
 
   if (sessionObject) {
     assertIssuanceAccessTokenActive({ accessToken: token, session: sessionObject,
-      publicKey: loadCryptographicKeys().publicKeyPem, issuer: getServerUrl() });
+      publicKey: loadCryptographicKeys().publicKeyPem, issuer: sessionAuthorizationServer(getServerUrl(), sessionObject) });
   }
   return { sessionObject, flowType, sessionKey };
 };
@@ -724,7 +725,7 @@ const handlePreAuthorizedCodeFlow = async (
   existingPreAuthSession.authorizedCredentialConfigurationIds = credentialConfigurationIds;
 
   const generatedAccessToken = buildAccessToken(
-    getServerUrl(),
+    sessionAuthorizationServer(getServerUrl(), existingPreAuthSession),
     loadCryptographicKeys().privateKey,
     dpopCnf
   );
@@ -739,7 +740,7 @@ const handlePreAuthorizedCodeFlow = async (
   // Prepare response
   const tokenResponse = {
     access_token: generatedAccessToken,
-    refresh_token: generateRefreshToken(),
+    ...(existingPreAuthSession.protocolProfile ? {} : { refresh_token: generateRefreshToken() }),
     token_type: dpopCnf ? "DPoP" : "bearer",
     expires_in: TOKEN_EXPIRES_IN,
   };
@@ -749,7 +750,7 @@ const handlePreAuthorizedCodeFlow = async (
     tokenResponse.authorization_details = parsedAuthDetails;
   }
 
-  if (dpopCnf?.jkt) {
+  if (dpopCnf?.jkt && tokenResponse.refresh_token) {
     await persistRefreshBindingForIssuance({
       session: existingPreAuthSession,
       sessionKey: preAuthorizedCode,
@@ -847,7 +848,7 @@ const handleAuthorizationCodeFlow = async (
   }
 
   const generatedAccessToken = buildAccessToken(
-    getServerUrl(),
+    sessionAuthorizationServer(getServerUrl(), existingCodeSession),
     loadCryptographicKeys().privateKey,
     dpopCnf
   );
@@ -862,7 +863,7 @@ const handleAuthorizationCodeFlow = async (
   // Prepare response
   const tokenResponse = {
     access_token: generatedAccessToken,
-    refresh_token: generateRefreshToken(),
+    ...(existingCodeSession.protocolProfile ? {} : { refresh_token: generateRefreshToken() }),
     token_type: dpopCnf ? "DPoP" : "Bearer",
     expires_in: TOKEN_EXPIRES_IN,
   };
@@ -873,7 +874,7 @@ const handleAuthorizationCodeFlow = async (
   }
 
   const codeSessionKey = existingCodeSession.results.issuerState;
-  if (dpopCnf?.jkt) {
+  if (dpopCnf?.jkt && tokenResponse.refresh_token) {
     await persistRefreshBindingForIssuance({
       session: existingCodeSession,
       sessionKey: codeSessionKey,
@@ -947,6 +948,7 @@ const handleImmediateCredentialIssuance = async (
     }).catch(() => {});
   }
 
+  if (sessionObject.protocolProfile) return { credentials: [{ credential }] };
   // Generate notification_id for this issuance flow
   const notification_id = uuidv4();
 
@@ -1042,7 +1044,7 @@ async function persistDeferredSession(sessionObject, sessionKey, flowType) {
 // ************* TOKEN ENDPOINTS ***********************************
 // *****************************************************************
 
-sharedRouter.post("/token_endpoint", async (req, res) => {
+sharedRouter.post(protocolPaths("/token_endpoint"), async (req, res) => {
   let sessionId = null;
   let slog = null;
   let requestId = null;
@@ -1059,6 +1061,9 @@ sharedRouter.post("/token_endpoint", async (req, res) => {
     } = req.body;
 
     let refreshMapping = null;
+    if (req.params?.protocolProfile && grant_type === "refresh_token") {
+      return res.status(400).json({ error: "unsupported_grant_type" });
+    }
     if (grant_type === "refresh_token" && refreshTokenParam) {
       refreshMapping = await lookupIssuanceRefreshToken(refreshTokenParam);
     }
@@ -1113,11 +1118,13 @@ sharedRouter.post("/token_endpoint", async (req, res) => {
       ? async () => {}
       : tokenPersistence.namespace === "pre-auth" ? storePreAuthSession : storeCodeFlowSession;
     const tokenTrustSession = codeFlowSessionForWua || preAuthSessionForWua;
+    if (!matchesAuthorizationServer(req, tokenTrustSession)) return res.status(400).json({ error: "invalid_grant" });
     const tokenWalletAttestation = sessionWalletAttestation(tokenTrustSession);
     let effectiveWalletProfile = tokenWalletAttestation.resolvedProfile || tokenWalletAttestation.requestedProfile || "auto";
     const tokenScaPolicyParams = { session: tokenTrustSession };
     let tokenRequiresWua =
       grant_type === "refresh_token" ||
+      tokenTrustSession?.cs01ClientAttestationRequired === true ||
       isTrustFrameworkSession(tokenTrustSession) ||
       tokenWalletAttestation.requestedProfile !== "auto" ||
       tokenWalletAttestation.resolvedProfile === "cs05" ||
@@ -1164,7 +1171,7 @@ sharedRouter.post("/token_endpoint", async (req, res) => {
     const attestationResult = await validateOAuthClientAttestationFromRequest({
       headers: req.headers,
       clientId: req.body?.client_id,
-      authorizationServerIssuer: getServerUrl(),
+      authorizationServerIssuer: sessionAuthorizationServer(getServerUrl(), tokenTrustSession),
       trustedJwks: getTrustedClientAttesterJwks(),
       requireAttestation: tokenRequiresWua,
       strictWiaSignature: tokenRequiresWua,
@@ -1383,7 +1390,7 @@ sharedRouter.post("/token_endpoint", async (req, res) => {
             );
           }
 
-          const expectedHtu = `${SERVER_URL}/token_endpoint`;
+          const expectedHtu = `${sessionAuthorizationServer(getServerUrl(), tokenTrustSession)}/token_endpoint`;
           if (htu !== expectedHtu) {
             throw new Error(
               `DPoP proof htu claim mismatch. Received: '${htu}', expected: '${expectedHtu}'`
@@ -1715,7 +1722,7 @@ sharedRouter.post("/token_endpoint", async (req, res) => {
 // ************* CREDENTIAL ENDPOINTS ******************************
 // *****************************************************************
 
-sharedRouter.post("/credential", async (req, res) => {
+sharedRouter.post(protocolPaths("/credential"), async (req, res) => {
   let sessionObject;
   let sessionKey;
   let flowType;
@@ -1767,6 +1774,10 @@ sharedRouter.post("/credential", async (req, res) => {
       });
     }
 
+    if (!matchesCredentialIssuer(req, sessionObject)) return res.status(401).json({ error: "invalid_token" });
+    if (sessionObject.protocolProfile && effectiveConfigurationId !== minimumPid) {
+      return res.status(400).json({ error: "invalid_credential_request" });
+    }
     if (sessionObject.issuerProfile) {
       try {
         assertProfileCredential(sessionObject.issuerProfile, effectiveConfigurationId);
@@ -2096,7 +2107,7 @@ sharedRouter.post("/credential", async (req, res) => {
           );
         }
 
-        const nonceExists = await checkNonce(decodedPayloadForNonce.nonce);
+        const nonceExists = await checkNonce(decodedPayloadForNonce.nonce, sessionObject.protocolProfile);
         if (!nonceExists) {
           throw new Error(
             `${ERROR_MESSAGES.INVALID_PROOF_NONCE}. Received: nonce '${decodedPayloadForNonce.nonce}' (invalid, expired, or already used), expected: valid, unexpired, unused nonce. See ${SPEC_REFS.VCI_PROOF}`
@@ -2728,10 +2739,10 @@ sharedRouter.post("/credential_deferred", async (req, res) => {
 // ************* NONCE ENDPOINT ************************************
 // *****************************************************************
 
-sharedRouter.post("/nonce", async (req, res) => {
+sharedRouter.post(protocolPaths("/nonce"), async (req, res) => {
   try {
     const newCNonce = generateNonce();
-    await storeNonce(newCNonce, NONCE_EXPIRES_IN);
+    await storeNonce(newCNonce, NONCE_EXPIRES_IN, req.params?.protocolProfile);
 
     res.set("Cache-Control", "no-store");
     res.status(200).json({

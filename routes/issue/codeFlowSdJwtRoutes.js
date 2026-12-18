@@ -1,3 +1,4 @@
+import { matchesAuthorizationServer, minimumPid, protocolPaths, sessionAuthorizationServer } from "../../utils/minimumIssuer.js";
 import express, { urlencoded } from "express";
 import fs from "fs";
 import path from "path";
@@ -237,6 +238,10 @@ export function validateCs01ParRequiredParameters(request) {
   const required = ["client_id", "scope", "code_challenge", "redirect_uri", "response_type", "state"];
   const missing = required.filter((name) => request[name] === undefined || request[name] === null || request[name] === "");
   return missing.length ? `CS-01 requires PAR parameter(s): ${missing.join(", ")}` : null;
+}
+
+export function hasPushedAuthorizationRequest(value) {
+  return typeof value === "string" && value.trim().length > 0;
 }
 
 async function handlePARRequest(request_uri) {
@@ -620,7 +625,7 @@ codeFlowRouterSDJWT.get(["/credential-offer-code-sd-jwt/:id"], (req, res) => {
  *               Push Authorization Request Endpoints
  * https://datatracker.ietf.org/doc/html/rfc9126
  ***************************************************************/
-codeFlowRouterSDJWT.post(["/par", "/authorize/par"], async (req, res) => {
+codeFlowRouterSDJWT.post([...protocolPaths("/par"), "/authorize/par"], async (req, res) => {
   let issuerState = null;
   let slog = null;
   let requestId = null;
@@ -663,6 +668,10 @@ codeFlowRouterSDJWT.post(["/par", "/authorize/par"], async (req, res) => {
     }
 
     const issuanceSession = issuerState ? await getCodeFlowSession(issuerState) : null;
+    if (!matchesAuthorizationServer(req, issuanceSession) ||
+        (req.params?.protocolProfile && req.body.scope !== minimumPid)) {
+      return res.status(400).json({ error: "invalid_request" });
+    }
     const requestedProfile = issuanceSession?.walletAttestationProfile || "auto";
     if (requestedProfile === "cs05" && !issuanceSession) {
       return res.status(400).json({ error: "invalid_request", error_description: "CS-05 issuance requires a valid issuerState session" });
@@ -695,7 +704,7 @@ codeFlowRouterSDJWT.post(["/par", "/authorize/par"], async (req, res) => {
     const attestationResult = await validateOAuthClientAttestationFromRequest({
       headers: req.headers,
       clientId: requestData.client_id,
-      authorizationServerIssuer: SERVER_URL,
+      authorizationServerIssuer: sessionAuthorizationServer(SERVER_URL, issuanceSession),
       trustedJwks: getTrustedClientAttesterJwks(),
       requireAttestation: requiresWua,
       strictWiaSignature: requiresWua,
@@ -862,7 +871,7 @@ codeFlowRouterSDJWT.post(["/par", "/authorize/par"], async (req, res) => {
  * One way is to use the authorization_details request parameter with one or more authorization details objects of type openid_credential
  * Second way is through the use of scope
  ****************************************************************/
-codeFlowRouterSDJWT.get("/authorize", async (req, res) => {
+codeFlowRouterSDJWT.get(protocolPaths("/authorize"), async (req, res) => {
   let slog = null;
   let requestId = null;
   
@@ -897,7 +906,11 @@ codeFlowRouterSDJWT.get("/authorize", async (req, res) => {
       try { slog("[ISSUER] [AUTHORIZATION] [START] Processing authorization request", { hasRequestUri: !!requestData.request_uri, hasState: !!requestData.state }); } catch {}
     }
 
-    // Handle PAR request if present
+    // CS-01 requires every authorization request to originate at PAR.
+    if (!hasPushedAuthorizationRequest(requestData.request_uri)) {
+      return res.status(400).json({ error: "invalid_request", error_description: "A pushed authorization request is required" });
+    }
+
     let parRequest;
     try {
       parRequest = await handlePARRequest(requestData.request_uri);
@@ -958,6 +971,9 @@ codeFlowRouterSDJWT.get("/authorize", async (req, res) => {
 
     // Get and update session
     let existingCodeSession = await getCodeFlowSession(requestData.issuerState);
+    if (!matchesAuthorizationServer(req, existingCodeSession) || (req.params?.protocolProfile && !parRequest)) {
+      return res.status(400).json({ error: "invalid_request" });
+    }
     if (!existingCodeSession) {
       // Note: Can't mark session as failed since session doesn't exist
       throw new Error(`${ERROR_MESSAGES.ITB_SESSION_EXPIRED}. Received: issuerState '${requestData.issuerState}' not found, expected: valid, unexpired session. See ${SPEC_REFS.VCI_AUTHORIZATION}`);
@@ -1003,7 +1019,7 @@ codeFlowRouterSDJWT.get("/authorize", async (req, res) => {
     // Handle authorization based on flow type
     let redirectUrl;
     if (existingCodeSession.isDynamic && existingCodeSession.dcApi !== true) {
-      redirectUrl = handleDynamicAuthorizationRedirect(existingCodeSession, updatedRequestData);
+      redirectUrl = await handleDynamicAuthorizationRedirect(existingCodeSession, updatedRequestData);
     } else {
       redirectUrl = await handleNonDynamicAuthorization(existingCodeSession, updatedRequestData);
     }

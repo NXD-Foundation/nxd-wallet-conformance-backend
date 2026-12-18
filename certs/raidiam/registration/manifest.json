@@ -379,6 +379,35 @@
       "certificateFile": "ts12-user.1792586603483.204ff868-0035-4eb0-a34e-5eda6f1713e9.jwt",
       "expiresAt": "2027-01-18T11:47:42.000Z",
       "activatedAt": "2026-10-21T12:43:23.484Z"
+    },
+    "qes-approval": {
+      "declarationHash": "132ed402fa6fcd0c28a5b0f3f9a3250b78038317fe9edb91191b6d75e96afccd",
+      "intendedUseId": "c3c9effa-2abe-43c0-8678-9c15cbdef5d1",
+      "quarantineFile": "qes-approval.unverified.c05032dac5e1ab2dc1cfa6fbc9cc621e1b56f5b86722c0a5e2eb2c4b89a5f2a0.jwt",
+      "certificateId": "be24fb40-5180-4b33-ac44-a861c0a6dc24",
+      "registryStatus": "active",
+      "registrarDataset": {
+        "identifier": "VATEL-090264862",
+        "serviceId": "4c3ecfb0-76ff-4eea-8e51-c8fac931e186",
+        "srvDescription": [
+          {
+            "lang": "en",
+            "value": "Verify the test credential identifier for mock QES transaction approval in the University of the Aegean WE BUILD conformance pilot."
+          }
+        ],
+        "registryURI": "https://data.sandbox.eudi.raidiam.io/",
+        "intendedUseIdentifier": "c3c9effa-2abe-43c0-8678-9c15cbdef5d1",
+        "purpose": [
+          {
+            "lang": "en",
+            "value": "Verify the test credential identifier for mock QES transaction approval in the University of the Aegean WE BUILD conformance pilot."
+          }
+        ],
+        "policyURI": "https://www.aegean.gr/"
+      },
+      "certificateFile": "qes-approval.1797516221378.153df0c6-c1f3-4167-a71c-7f69f1dd52dd.jwt",
+      "expiresAt": "2027-03-17T14:03:39.000Z",
+      "activatedAt": "2026-12-17T14:03:41.378Z"
     }
   }
 }

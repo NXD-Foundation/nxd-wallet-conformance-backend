@@ -31,7 +31,9 @@ services:
       #   authorization_code issuance remains available.
       # - CS01_DISABLE_PRE_AUTHORIZED=true
       # OAuth client_id; must match Wallet Unit Attestation sub in outbound requests
-      - WALLET_CLIENT_ID=wallet-client
+      - WALLET_CLIENT_ID
+      - WALLET_WIA_TTL_SECONDS
+      - WALLET_MASTERCARD_AS_ORIGIN
       # Attestation source: local-key only (trust-framework not yet implemented)
       - WALLET_ATTESTATION_SOURCE=local-key
       # Public Wallet Provider base URL as advertised behind the reverse proxy.

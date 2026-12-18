@@ -240,3 +240,17 @@ describe("Directly listed WRPRC signer Key Usage", () => {
     await validateCertificatePathWithPkijs({ certificateChain: strictPath.chain, anchorCertificates: [pem(validRoot)], evaluationTime: "2026-10-21T12:00:00Z" });
   });
 });
+
+describe("development issuer certificate anchor", () => {
+  it("builds a path to the bundled access CA and rejects an absent anchor", async () => {
+    const fs = await import("node:fs/promises");
+    const { validateCertificatePath } = await import("../trust/crypto.js");
+    const pem = await fs.readFile("certs/we-build-wrpac.pem", "utf8");
+    const certs = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
+    expect(certs).to.have.length(2);
+    const evaluationTime = new Date("2027-01-01T00:00:00Z");
+    const result = validateCertificatePath({ certificateChain:[certs[0]], anchorCertificates:[certs[1]], evaluationTime });
+    expect(result.anchorPem).to.equal(certs[1]);
+    expect(() => validateCertificatePath({ certificateChain:[certs[0]], anchorCertificates:[], evaluationTime })).to.throw();
+  });
+});

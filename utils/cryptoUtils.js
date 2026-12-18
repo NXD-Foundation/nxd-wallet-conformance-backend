@@ -243,7 +243,7 @@ function appendWrpacIssuingCa(certChain, caPemPath) {
 
   if (!fs.existsSync(caPemPath)) {
     throw new Error(
-      `Trust-framework WRPAC issuing CA is unavailable at ${caPemPath}. Presentation request x5c must include the certificate path up to the trust anchor.`
+      `Trust-framework WRPAC issuing CA is unavailable at ${caPemPath}. WRPAC x5c must include the certificate path up to the trust anchor.`
     );
   }
 
@@ -255,20 +255,21 @@ function appendWrpacIssuingCa(certChain, caPemPath) {
 
   if (!chain.slice(1).some((entry) => leaf.checkIssued(certificateFromDerBase64(entry)))) {
     throw new Error(
-      `Trust-framework WRPAC x5c is missing the issuing CA for ${leaf.issuer}. Presentation request x5c must include the certificate path up to the trust anchor.`
+      `Trust-framework WRPAC x5c is missing the issuing CA for ${leaf.issuer}. WRPAC x5c must include the certificate path up to the trust anchor.`
     );
   }
 
   return chain;
 }
 
-/** Configured WRPAC and issuing CA for WE BUILD presentation requests. */
-export function loadTrustFrameworkVerifierMaterial({ certPath, keyPath } = {}) {
+/** Shared access identity for WE BUILD issuer metadata and presentation requests. */
+export { loadWrpacSigningMaterial as loadTrustFrameworkVerifierMaterial };
+export function loadWrpacSigningMaterial({ certPath, keyPath } = {}) {
   const material = loadMatchedCertificateMaterial({
     resolvedCertPath: resolveMaterialPath(certPath, process.env.TRUST_WRPAC_CERT_PATH, DEFAULT_TRUST_WRPAC_CERT),
     resolvedKeyPath: keyPath ? path.resolve(keyPath) : verifierWrpacKeyPath(),
     roleLabel: "Trust-framework WRPAC",
-    missingMessage: "WE BUILD VP requests do not fall back to the preprod verifier certificate.",
+    missingMessage: "WE BUILD access requests do not fall back to the preprod verifier certificate.",
   });
   return {
     ...material,
@@ -483,8 +484,12 @@ export async function buildVpRequestJWT(
   cs07VerifierOrigin = null,
   verifierSigningMaterial = null,
   verifierInfo = null,
+  { omitState = false, fault } = {},
 ) {
-    const cs02Options = resolveVerifierCs02Options(process.env);
+  const cs02Options = resolveVerifierCs02Options(process.env);
+  if (fault === "client-id-x509-san-dns" && process.env.ITB_FAULTS_ENABLED === "true") {
+    cs02Options.testDnsPrefix = true;
+  }
   const cs07Origin = cs07DcApi
     ? (cs07VerifierOrigin || resolveCs07VerifierOrigin({ serverURL }))
     : null;
@@ -519,8 +524,7 @@ export async function buildVpRequestJWT(
       "invalid_request",
     );
   }
-  if (!state && !cs07DcApi) {
-    // State is REQUIRED for direct_post modes per OpenID4VP spec
+  if (!state && !cs07DcApi && !omitState) {
     // Generate only if not provided to maintain backwards compatibility with tests
     state = generateNonce(16);
     console.warn(
@@ -580,7 +584,7 @@ export async function buildVpRequestJWT(
     client_id: client_id,
 
     nonce: nonce,
-    ...(cs07DcApi ? {} : { state }),
+    ...(cs07DcApi || omitState ? {} : { state }),
     // For redirect_uri scheme, client_metadata MUST be omitted (wallet discovers metadata)
     ...(isRedirectUriScheme ? {} : { client_metadata: clientMetadataForPayload }),
     // NOTE: Per OpenID4VP, wallets MUST ignore an iss claim in the authorization request.

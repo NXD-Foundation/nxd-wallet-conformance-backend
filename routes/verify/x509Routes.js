@@ -216,13 +216,27 @@ x509Router.get("/generateVPRequestGet", validateCs02InvocationScheme, async (req
 /**
  * Generate VP request with DCQL query
  */
-x509Router.get("/generateVPRequestDCQL", validateCs02InvocationScheme, async (req, res) => {
+x509Router.get("/generateVPRequestDCQL", validateCs02InvocationScheme, (req, res) => generateDcql(req, res, false));
+export const minimumVerifier = [validateCs02InvocationScheme, (req, res) => generateDcql(req, res, true)];
+x509Router.get("/verifier/minimum", ...minimumVerifier);
+
+async function generateDcql(req, res, minimum) {
+  const fault = req.query.fault;
+  if (fault !== undefined && (minimum || process.env.ITB_FAULTS_ENABLED !== "true" ||
+      !["missing-verifier-info", "unsigned-request", "client-id-x509-san-dns"].includes(fault) || req.query.trustFramework !== "true")) {
+    return res.status(400).json({ error: "invalid_request" });
+  }
+  if ((minimum || fault) && (parseCs03Query(req.query).enabled ||
+      (req.query.response_mode && req.query.response_mode !== "direct_post.jwt") ||
+      (req.query.jar_alg && req.query.jar_alg !== "ES256") || req.query.wrprc_scenario)) {
+    return res.status(400).json({ error: "invalid_request" });
+  }
   const sessionId = req.query.sessionId || uuidv4();
   const slog = makeSessionLogger(sessionId);
   let requestId = null;
   
   try {
-    const responseMode = req.query.response_mode ||
+    const responseMode = minimum || fault ? "direct_post.jwt" : req.query.response_mode ||
       (parseCs03Query(req.query).enabled ? CONFIG.CS03_DEFAULT_RESPONSE_MODE : CONFIG.DEFAULT_RESPONSE_MODE);
     const jarAlg = req.query.jar_alg || CONFIG.DEFAULT_JAR_ALG;
     
@@ -231,9 +245,10 @@ x509Router.get("/generateVPRequestDCQL", validateCs02InvocationScheme, async (re
 
     const cs03 = resolveCs03VpOptions(req.query, sessionId, slog);
     const result = await generateVPRequest({
+      minimum, fault,
       invocationScheme: req.cs02InvocationScheme,
       sessionId,
-      trustPolicy: trustFrameworkSessionProps(req.query).trustPolicy,
+      trustPolicy: trustFrameworkSessionProps(minimum ? { trustFramework: "true" } : req.query).trustPolicy,
       wrprcScenario: req.query.wrprc_scenario || (parseCs03Query(req.query).enabled ? "qualified-signing" : "pid-basic"),
       responseMode,
       jarAlg,
@@ -268,7 +283,7 @@ x509Router.get("/generateVPRequestDCQL", validateCs02InvocationScheme, async (re
     const errorResponse = createErrorResponse(error.message, "generateVPRequestDCQL", 500, sessionId);
     res.status(500).json(errorResponse);
   }
-});
+}
 
 /**
  * Generate VP request with DCQL query for GET method
@@ -368,7 +383,7 @@ x509Router.get("/generateVPRequestTransaction", validateCs02InvocationScheme, as
       invocationScheme: req.cs02InvocationScheme,
       sessionId,
       trustPolicy: trustFrameworkSessionProps(req.query).trustPolicy,
-      wrprcScenario: req.query.wrprc_scenario || (parseCs03Query(req.query).enabled ? "qualified-signing" : "pid-basic"),
+      wrprcScenario: req.query.wrprc_scenario || (parseCs03Query(req.query).enabled ? "qualified-signing" : "qes-approval"),
       responseMode,
       jarAlg,
       presentationDefinition: null,

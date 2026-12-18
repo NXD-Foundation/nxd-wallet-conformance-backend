@@ -1,6 +1,6 @@
 import * as jose from "jose";
 import { X509Certificate } from "node:crypto";
-import { loadVerifierP12 } from "./cryptoUtils.js";
+import { loadWrpacSigningMaterial } from "./cryptoUtils.js";
 
 export const SIGNED_ISSUER_METADATA_TYP = "openidvci-issuer-metadata+jwt";
 
@@ -51,9 +51,12 @@ export async function signCredentialIssuerMetadata(metadata, signingMaterial) {
     .sign(await jose.importPKCS8(privateKeyPkcs8, "ES256"));
 }
 
-export async function signCredentialIssuerMetadataFromConfiguredP12(metadata) {
-  const p12Path = process.env.ISSUER_METADATA_SIGNING_P12_PATH;
-  const material = loadVerifierP12({ p12Path, appendVerifierCa: !p12Path });
+export async function signIssuerMetadataWithWrpac(metadata, profileId = null) {
+  const prefix = profileId && `ISSUER_${profileId.toUpperCase().replaceAll("-", "_")}_ACCESS`;
+  const material = loadWrpacSigningMaterial({
+    certPath: prefix && process.env[`${prefix}_CERT_PATH`],
+    keyPath: prefix && process.env[`${prefix}_KEY_PATH`],
+  });
   return signCredentialIssuerMetadata(metadata, {
     ...material,
     certChain: excludeSelfSignedRoots(material.certChain),

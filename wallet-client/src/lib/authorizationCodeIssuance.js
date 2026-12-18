@@ -1,3 +1,4 @@
+import { resolveAuthorizationServerBase } from "./authorizationServer.js";
 import crypto from "node:crypto";
 import { createDpopNonceState } from "./dpopNonce.js";
 import { requestWithResourceDpop, requestCredentialNonce } from "./dpopIssuanceTransport.js";
@@ -101,33 +102,6 @@ function deriveAuthorizationServerIssuer(endpoint, fallback) {
   }
 }
 
-function resolveAuthorizationServerBase(issuerMeta, apiBase, authorizationServer) {
-  const authorizationServers = Array.isArray(issuerMeta.authorization_servers)
-    ? issuerMeta.authorization_servers
-    : issuerMeta.authorization_server
-      ? [issuerMeta.authorization_server]
-      : [];
-
-  if (authorizationServers.length > 0) {
-    if (authorizationServer) {
-      if (!authorizationServers.includes(authorizationServer)) {
-        throw new Error(
-          "invalid_authorization_server: grant authorization_server must match one of the values in authorization_servers array",
-        );
-      }
-      return authorizationServer;
-    }
-    return authorizationServers[0];
-  }
-
-  if (authorizationServer) {
-    throw new Error(
-      "invalid_authorization_server: grant authorization_server MUST NOT be used when authorization_servers parameter is omitted",
-    );
-  }
-  return issuerMeta.credential_issuer || apiBase;
-}
-
 async function initializeAttestationChallengeState(asMeta) {
   const state = createAttestationChallengeState();
   if (asMeta?.challenge_endpoint) {
@@ -140,6 +114,7 @@ async function initializeAttestationChallengeState(asMeta) {
 export function serializePendingContext(prepared) {
   return {
     profile: prepared.profile,
+    minimum: prepared.minimum,
     walletClientId: prepared.walletClientId,
     apiBase: prepared.apiBase,
     issuerMeta: prepared.issuerMeta,
@@ -194,6 +169,7 @@ export function createAuthorizationCodeIssuance(deps) {
       apiBase,
       issuerMeta,
       offerConfig = null,
+      minimum = false,
       configurationId,
       issuerState,
       authorizationServer,
@@ -248,7 +224,7 @@ export function createAuthorizationCodeIssuance(deps) {
     const authorizeUrl = new URL(authorizeEndpoint || `${apiBase}/authorize`);
     const { codeVerifier, codeChallenge, codeChallengeMethod } = createPkcePair();
     const state = randomState();
-    const nonce = randomAuthorizationNonce();
+    const nonce = minimum ? undefined : randomAuthorizationNonce();
 
     const scopeResolution = runGuardedSync(
       slog,
@@ -267,7 +243,7 @@ export function createAuthorizationCodeIssuance(deps) {
       },
     );
 
-    runGuardedSync(
+    if (!minimum) runGuardedSync(
       slog,
       "[codeflow] authorization_details support validation failed",
       () =>
@@ -297,17 +273,20 @@ export function createAuthorizationCodeIssuance(deps) {
       response_type: "code",
       ...(issuerState ? { issuer_state: issuerState } : {}),
       state,
-      nonce,
+      ...(minimum ? {} : { nonce }),
       client_id: walletClientId,
       redirect_uri: redirectUri,
       code_challenge: codeChallenge,
       code_challenge_method: codeChallengeMethod,
       scope: scopeResolution.scope,
-      authorization_details: JSON.stringify(authzDetails),
+      ...(minimum ? {} : { authorization_details: JSON.stringify(authzDetails) }),
     };
     const attestationConfiguration = describeAttestationConfiguration(profile);
     const issuanceContext = {
-      configurationId,
+      minimum,
+      grant: "authorization_code",
+      advertisedGrants: authorizationServerMetaForScope.grant_types_supported,
+      configurationId, credentialIssuer: issuerMeta.credential_issuer, authorizationServer: authorizationServerIssuer,
       scope: scopeResolution.scope,
       scopeSource: scopeResolution.source,
       attestation: attestationConfiguration,
@@ -440,6 +419,7 @@ export function createAuthorizationCodeIssuance(deps) {
     } catch {}
 
     const prepared = {
+      minimum,
       profile,
       walletClientId,
       apiBase,
@@ -594,7 +574,7 @@ export function createAuthorizationCodeIssuance(deps) {
         code_verifier: codeVerifier,
         client_id: walletClientId,
         redirect_uri: redirectUri,
-        authorization_details: JSON.stringify(tokenAuthzDetails),
+        ...(pending.minimum ? {} : { authorization_details: JSON.stringify(tokenAuthzDetails) }),
         ...(legacyTokenBodyClientAssertionJwt
           ? {
               client_assertion: legacyTokenBodyClientAssertionJwt,

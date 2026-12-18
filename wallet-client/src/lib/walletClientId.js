@@ -26,7 +26,16 @@ export function normalizeWalletClientId(value) {
 /**
  * Resolve the wallet OAuth client_id from an optional override or WALLET_CLIENT_ID env.
  */
-export function resolveWalletClientId(env = process.env, override) {
+export const MASTERCARD_CLIENT_ID = "wjWQ1-At0JIUYZQroe_g9bmZI4DZZm-fIQ9W963f89b05948";
+
+export function isMastercardServer(endpoint, env = process.env) {
+  if (!endpoint) return false;
+  const url = new URL(endpoint);
+  return /(^|\.)mastercard\.com$/i.test(url.hostname) ||
+    Boolean(env.WALLET_MASTERCARD_AS_ORIGIN && url.origin === new URL(env.WALLET_MASTERCARD_AS_ORIGIN).origin);
+}
+
+export function resolveWalletClientId(env = process.env, override, endpoint) {
   if (override != null && String(override).trim() !== "") {
     return normalizeWalletClientId(override);
   }
@@ -34,7 +43,7 @@ export function resolveWalletClientId(env = process.env, override) {
   if (fromEnv != null && String(fromEnv).trim() !== "") {
     return normalizeWalletClientId(fromEnv);
   }
-  return DEFAULT_WALLET_CLIENT_ID;
+  return isMastercardServer(endpoint, env) ? MASTERCARD_CLIENT_ID : DEFAULT_WALLET_CLIENT_ID;
 }
 
 export function extractJwtClaim(jwt, claim) {

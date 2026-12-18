@@ -11,33 +11,67 @@ const UNSUPPORTED_SCHEME = /unsupported (request scheme|deeplink scheme|invocati
  * VP-007 runs while the VCI-005 mdoc is stored.
  * Later issuance of the same credential type comes after those presentations.
  */
-export const CASES = [
-  { id: "VCI-001", kind: "issue", path: "/offer-code-sd-jwt", credentialType: PID },
-  { id: "VP-001", kind: "present", path: "/x509/generateVPRequestDCQL", credentialType: PID, scheme: "openid4vp", method: "post", requestPath: "/x509/x509VPrequest" },
-  { id: "VP-002", kind: "present", path: "/x509/generateVPRequestDCQL", credentialType: PID, scheme: "openid4vp", method: "post", requestPath: "/x509/x509VPrequest", responseMode: "direct_post.jwt" },
-  { id: "VP-003", kind: "present", path: "/x509/generateVPRequestDCQLGET", credentialType: PID, scheme: "openid4vp", method: "get", requestPath: "/x509/x509VPrequest", responseMode: "direct_post.jwt" },
-  { id: "VP-011", kind: "present", path: "/x509/generateVPRequestDCQL", credentialType: PID, scheme: "openid4vp", method: "post", requestPath: "/x509/x509VPrequest", responseMode: "direct_post.jwt", invocationScheme: "openid4vp" },
-  { id: "VP-012", kind: "present", path: "/x509/generateVPRequestDCQL", credentialType: PID, scheme: "eu-eaap", method: "post", requestPath: "/x509/x509VPrequest", responseMode: "direct_post.jwt", invocationScheme: "eu-eaap" },
-  { id: "VP-013", kind: "present", path: "/x509/generateVPRequestDCQL", credentialType: PID, scheme: "haip-vp", method: "post", requestPath: "/x509/x509VPrequest", responseMode: "direct_post.jwt", invocationScheme: "haip-vp", optional: true },
-  { id: "VCI-005", kind: "issue", path: "/offer-code-sd-jwt", credentialType: MDOC },
-  { id: "VP-007", kind: "present", path: "/mdl/generateVPRequest", credentialType: MDOC, scheme: "openid4vp", method: "get", requestPath: "/mdl/VPrequest", responseMode: "direct_post.jwt" },
-  { id: "VCI-006", kind: "issue", path: "/offer-no-code", credentialType: PID },
-  { id: "VCI-007", kind: "issue", path: "/offer-tx-code", credentialType: PID, pin: true },
-  { id: "VCI-008", kind: "issue", path: "/offer-no-code", credentialType: MDOC },
-];
+import { inventory, validateInventory } from "./interopInventory.js";
+import { expectedGrantTypes, minimumUrl, selectedAuthorizationServer } from "../utils/minimumIssuer.js";
+const preAuthorizedGrant = "urn:ietf:params:oauth:grant-type:pre-authorized_code";
+
+function runnerCase({ id, request, control, fault, error, classification, capability }) {
+  return { id, ...request, ...(control && { control }), ...(fault && { fault, error }),
+    ...(classification && { classification }), ...(capability && { capability }) };
+}
+
+const active = inventory.cases.filter(c => c.local);
+export const CASES = active.filter(c => c.suite === "CTS-1.1").map(runnerCase);
+export const minimumCases = active.filter(c => c.request?.profile && !c.producerFault).map(runnerCase);
+export const producerCases = active.filter(c => c.producerFault).map(c => ({ ...runnerCase(c), producerFault: c.producerFault }));
+export const issuerCases = active.filter(c => c.walletProfile).map(c => ({
+  ...CASES.find(entry => entry.id === c.control), ...runnerCase(c), walletProfile: c.walletProfile,
+}));
+export const tokenCases = active.filter(c => c.fault).map(c => ({
+  ...CASES.find(entry => entry.id === c.control), ...runnerCase(c),
+}));
+export const presentationCases = active.filter(c => c.trust).map(c => {
+  const baseline = CASES.find(entry => entry.id === c.control);
+  return { ...baseline, ...runnerCase(c), requestFault: c.requestFault, path: c.path || baseline.path };
+});
+validateInventory(inventory, [...CASES, ...minimumCases, ...producerCases, ...issuerCases, ...tokenCases, ...presentationCases]);
+
+export function selectCases(ids, {trust, faults}) {
+  const additional = trust ? presentationCases.filter(c => !c.requestFault || faults)
+    : [...minimumCases, ...issuerCases, ...(faults ? [...producerCases, ...tokenCases] : [])];
+  // Trust presentations need the PID before the later mdoc and legacy issuance cases.
+  const available = [...CASES];
+  available.splice(trust ? CASES.findIndex(c => c.id === "VCI-005") : CASES.length, 0, ...additional);
+  if (!ids) return available;
+  const needed = new Set(ids);
+  for (const entry of [...available].reverse()) {
+    if (needed.has(entry.id) && entry.control) needed.add(entry.control);
+  }
+  const selected = available.filter(c => needed.has(c.id));
+  if (!selected.length || selected.length !== needed.size) {
+    throw new Error("Unknown or disabled case selection: " + ids.join(", "));
+  }
+  return selected;
+}
 
 export function caseRequest(testCase, sessionId, { trustFramework = true } = {}) {
   const params = new URLSearchParams();
   params.set("credentialType", testCase.credentialType);
   params.set("sessionId", sessionId);
+  if (testCase.profile) {
+    params.set("issuer_profile", testCase.profile);
+    params.set("flow", testCase.pin ? "pre_authorized_code" : "authorization_code");
+    if (testCase.pin) params.set("tx_code_required", "true");
+  }
+  if (testCase.requestFault || testCase.producerFault) params.set("fault", testCase.requestFault || testCase.producerFault);
   if (trustFramework) params.set("trustFramework", "true");
-  if (testCase.kind === "issue") params.set("signatureType", "x509");
+  if (testCase.kind === "issue" || testCase.kind === "producer") params.set("signatureType", "x509");
   if (testCase.responseMode) params.set("response_mode", testCase.responseMode);
   if (testCase.invocationScheme) params.set("invocation_scheme", testCase.invocationScheme);
   return params;
 }
 
-export function checkInvocationLink({ deepLink, sessionId, issuer, scheme, method, requestPath }) {
+export function checkInvocationLink({ deepLink, sessionId, issuer, scheme, method, requestPath, requestFault }) {
   let url;
   try {
     url = new URL(deepLink);
@@ -55,7 +89,8 @@ export function checkInvocationLink({ deepLink, sessionId, issuer, scheme, metho
   if (requestUri !== expectedUri) {
     return { ok: false, reason: `request_uri ${requestUri || ""}` };
   }
-  if (!CLIENT_ID.test(clientId || "")) {
+  const dnsTest = requestFault === "client-id-x509-san-dns";
+  if (dnsTest ? clientId !== "x509_san_dns:" + new URL(issuer).hostname : !CLIENT_ID.test(clientId || "")) {
     return { ok: false, reason: `client_id ${clientId || ""}` };
   }
   if (method === "post") {
@@ -102,4 +137,88 @@ export function classifyWalletFailure(testCase, text, { trustFramework = true } 
     return { result: "counterpart-stop", detail };
   }
   return { result: "fail", detail };
+}
+
+// A declared false capability excludes the case. A failed attempt never becomes not-applicable.
+export function judgeApplicability(entry, capabilities = {}) {
+  if (!entry?.capability || !Object.hasOwn(capabilities, entry.capability)) return null;
+  return capabilities[entry.capability] === false ? "not-applicable" : null;
+}
+
+// Historical cases stay runnable and do not count as current positive evidence.
+export function runPassed(cases, results, capabilities = {}) {
+  const scored = cases.filter(c => c.classification !== "historical");
+  const passed = new Set(results.filter(r => r.result === "pass").map(r => r.id));
+  const optional = new Set(scored.filter(c => c.optional).map(c => c.id));
+  const excluded = entry => judgeApplicability(entry, capabilities) === "not-applicable";
+  const applicable = scored.filter(c => !optional.has(c.id) && !excluded(c));
+  const dispositioned = scored.every(c => excluded(c)
+    ? results.some(r => r.id === c.id && r.result === "not-applicable")
+    : optional.has(c.id) || passed.has(c.id));
+  const clean = results.every(r => {
+    const entry = cases.find(c => c.id === r.id);
+    if (entry?.classification === "historical") return true;
+    if (!entry) return r.result === "pass";
+    if (r.result === "pass") return true;
+    if (r.result === "not-applicable") return excluded(entry);
+    return r.result === "skipped" && optional.has(r.id);
+  });
+  const explained = applicable.length ? applicable.every(c => passed.has(c.id)) : scored.some(excluded);
+  return scored.length > 0 && dispositioned && clean && explained;
+}
+
+export function judgeRejection(expected, control, events) {
+  if (control !== "pass") return "error";
+  if (expected.fixture === "expired" || expected.fixture === "malformed") return "error";
+  const keys = ["run", "id", "session", "attempt", "actor", "stage"];
+  if (![...keys, "rule"].every(k => expected[k] != null && expected[k] !== "")) return "error";
+  const matched = events.filter(event => keys.every(k => event[k] === expected[k]));
+  if (matched.some(e => e.outcome === "accepted")) return "fail";
+  const rejected = matched.filter(e => e.outcome === "rejected" && e.rule === expected.rule);
+  if (!rejected.length) return "inconclusive";
+  if (expected.error && rejected.some(e => e.error !== expected.error)) return "fail";
+  return "pass";
+}
+
+export function judgeMinimumIssuance(entry, issuer, result) {
+  const context = result?.issuanceContext;
+  if (!context || !result.credentials?.[0]?.credential) return "inconclusive";
+  if (entry.id === "MIN-VCI-003" && (entry.profile !== "minimum-preauth" || entry.pin || entry.control !== "MIN-VCI-001")) return "error";
+  const credentialIssuer = minimumUrl(issuer, entry.profile);
+  const authorizationServer = selectedAuthorizationServer(issuer, entry.profile);
+  const grant = entry.pin ? preAuthorizedGrant : "authorization_code";
+  const grants = context.advertisedGrants;
+  const expectedGrants = expectedGrantTypes(entry.profile);
+  const sameGrants = Array.isArray(grants) && grants.length === expectedGrants.length && expectedGrants.every((item, index) => grants[index] === item);
+  const selectedSeparately = (authorizationServer !== credentialIssuer) === (entry.profile === "single-as" || entry.profile === "multiple-as");
+  return context.configurationId === entry.credentialType && context.credentialIssuer === credentialIssuer &&
+    context.authorizationServer === authorizationServer && context.grant === grant && sameGrants && selectedSeparately &&
+    !context.refreshToken?.present && !result.notification_id ? "pass" : "fail";
+}
+
+export function judgeWalletRejection(entry, body, session, run, control) {
+  if (body?.status === "ok") return "fail";
+  const evidence = body?.state?.observation;
+  if (body?.state?.status !== "failed" || !evidence) return "inconclusive";
+  const attempt = { id: entry.id, attempt: 1, run };
+  return judgeRejection({ ...attempt, actor: "wallet", stage: "request", session, rule: entry.requestFault },
+    control, [{ ...evidence, ...attempt }]);
+}
+
+// Producer assertions concern the retrieved offer, not the wallet's response.
+export function judgeProducerOffer(fault, metadata, offer) {
+  if (!metadata || !offer) return "inconclusive";
+  const servers = metadata.authorization_servers;
+  const grants = offer.grants && Object.entries(offer.grants);
+  if (!Array.isArray(servers) || !Array.isArray(grants) || grants.length !== 1 ||
+      offer.credential_issuer !== metadata.credential_issuer || servers.includes(metadata.credential_issuer) ||
+      !Array.isArray(offer.credential_configuration_ids) || offer.credential_configuration_ids.length !== 1 ||
+      offer.credential_configuration_ids[0] !== PID || new Set(servers).size !== servers.length) return "fail";
+  const [grantType, grant] = grants[0];
+  if (grantType !== "authorization_code" || typeof grant?.issuer_state !== "string" || !grant.issuer_state) return "fail";
+  const selected = grant.authorization_server;
+  if (fault === "grant-authorization-server") return servers.length === 1 && selected === servers[0] ? "pass" : "fail";
+  if (fault === "grant-as-outside-list") return servers.length === 2 && selected === "https://unlisted.invalid" && !servers.includes(selected) ? "pass" : "fail";
+  if (fault === "grant-as-missing") return servers.length === 2 && selected === undefined ? "pass" : "fail";
+  return "error";
 }

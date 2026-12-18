@@ -560,14 +560,14 @@ export async function consumeVPSessionKeyBindingJti(sessionKey, jti, ttlInSecond
 }
 
 // Function to store a nonce in Redis cache
-export async function storeNonce(nonce, ttlInSeconds = 300) {
+export async function storeNonce(nonce, ttlInSeconds = 300, profile = "1") {
   try {
     if (!client.isReady) {
       console.log("Redis not ready, skipping storeNonce");
       return;
     }
     const key = `nonces:${nonce}`;
-    await client.setEx(key, ttlInSeconds, "1"); // Store with expiration, value doesn't matter for nonce
+    await client.setEx(key, ttlInSeconds, profile);
     console.log(`Nonce stored under key: ${key} with TTL: ${ttlInSeconds}s`);
   } catch (err) {
     console.error("Error storing nonce:", err);
@@ -575,15 +575,14 @@ export async function storeNonce(nonce, ttlInSeconds = 300) {
 }
 
 // Function to check if a nonce exists in Redis cache
-export async function checkNonce(nonce) {
+export async function checkNonce(nonce, profile = "1") {
   try {
     if (!client.isReady) {
       console.log("Redis not ready, skipping checkNonce");
       return false;
     }
     const key = `nonces:${nonce}`;
-    const result = await client.exists(key);
-    const exists = result === 1;
+    const exists = (await client.get(key)) === profile;
     console.log(`Nonce ${nonce} ${exists ? 'found' : 'not found'} in cache`);
     return exists;
   } catch (err) {

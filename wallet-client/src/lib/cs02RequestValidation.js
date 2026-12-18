@@ -83,8 +83,9 @@ export const TS12_SUPPORTED_TRANSACTION_DATA_TYPES = new Set([
 ]);
 
 export class Cs02ValidationError extends Error {
-  constructor(message, errorCode = "invalid_request") {
+  constructor(message, errorCode = "invalid_request", rule) {
     super(message);
+    if (rule) this.rule = rule;
     this.name = "Cs02ValidationError";
     this.errorCode = errorCode;
   }
@@ -365,7 +366,10 @@ export function validateCs02JarPayload(payload, options, log = () => {}, header 
     "aud",
   ];
   if (!requiresProtectedIat) requiredFields.push("iat");
-  if (!isCs07DcApiRequest) requiredFields.splice(2, 0, "response_uri", "state");
+  if (!isCs07DcApiRequest) {
+    requiredFields.push("response_uri");
+    if (payload?.response_mode !== "direct_post.jwt" || Object.hasOwn(payload, "state")) requiredFields.push("state");
+  }
   if (isCs07DcApiRequest) requiredFields.push("expected_origins");
   for (const field of requiredFields) {
     if (payload?.[field] == null || payload[field] === "") {
@@ -563,6 +567,7 @@ export function validateCs02ClientId(clientId, options = { strict: true }, log =
     throw new Cs02ValidationError(
       `Unsupported CS-02 client identifier scheme "${scheme}"`,
       "invalid_client",
+      scheme === "x509_san_dns" ? "client-id-x509-san-dns" : undefined,
     );
   }
 
@@ -774,7 +779,8 @@ export async function validateAndVerifyCs02AuthorizationRequest(
   const parts = requestJwt.split(".");
   if (parts.length < 3 || !parts[2]) {
     logValidationFailure(log, "unsigned_or_malformed_jar");
-    throw new Cs02ValidationError("Authorization request must be a signed JWT/JAR", "invalid_request");
+    throw new Cs02ValidationError("Authorization request must be a signed JWT/JAR", "invalid_request",
+      parts.length === 3 && parts[0] && parts[1] ? "unsigned-request" : undefined);
   }
 
   const { header, payload } = decodeJarParts(requestJwt);

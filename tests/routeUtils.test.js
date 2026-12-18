@@ -128,6 +128,7 @@ describe('Route Utils', () => {
 
     it('records tx_code metadata when txCodeRequired is true', () => {
       const session = createPreAuthSessionData({ txCodeRequired: true });
+      expect(createPreAuthSessionData({credentialType:'urn:eu.europa.ec.eudi:pid:1'}).cs01ClientAttestationRequired).to.equal(true);
       expect(session.txCodeRequired).to.equal(true);
       expect(session.expectedTxCode).to.match(/^\d{4}$/);
     });

@@ -1,4 +1,6 @@
-import { buildPreAuthorizedTokenPayload } from "./lib/preAuthorizedToken.js";
+import { isVerifierProofFault } from "./lib/verifierFaults.js";
+import { resolveAuthorizationServerBase } from "./lib/authorizationServer.js";
+import { buildPreAuthorizedTokenPayload, isTokenFault, tokenProbe, tokenObservation, sendMissingWiaProbe } from "./lib/preAuthorizedToken.js";
 import { validateIssuerRegistration } from './lib/issuerRegistration.js';
 import { createDpopNonceState } from "./lib/dpopNonce.js";
 import { postFormWithAttestationNonceRetry, requestWithResourceDpop, requestCredentialNonce } from "./lib/dpopIssuanceTransport.js";
@@ -214,7 +216,7 @@ app.post("/issue", async (req, res) => {
         await logInfo(req.body.sessionId, "[/issue] invoking pre-authorized issuance. configurationId=", configurationId);
         const result = await runPreAuthorizedIssuance({
           profile: activeWalletProfile,
-          walletClientId: resolveWalletClientId(process.env, req.body.walletClientId || req.body.clientId),
+          walletClientId: req.body.walletClientId || req.body.clientId,
           apiBase,
           issuerMeta,
           offerConfig,
@@ -447,7 +449,16 @@ app.get("/session-status/:sessionId", async (req, res) => {
 //   - If authorization_code grant → run /issue-codeflow flow
 // - Updates Redis status to "ok" on success, "failed" on error
 app.post("/session", async (req, res) => {
-  const { deepLink, sessionId, pin, trustFramework, trustValidationMode } = req.body || {};
+  const { deepLink, sessionId, pin, trustFramework, trustValidationMode, fault } = req.body || {};
+  const minimum = req.body?.profile === "minimum";
+  if (minimum && (!isWebuildCs01Profile(activeWalletProfile) || fault !== undefined)) {
+    return res.status(400).json({ error: "invalid_request" });
+  }
+  const verifierFault = isOpenId4VpDeepLink(deepLink || "") && isVerifierProofFault(fault);
+  if (fault !== undefined && (process.env.ITB_FAULTS_ENABLED !== "true" ||
+      !(verifierFault || (isTokenFault(fault) && pin && !isOpenId4VpDeepLink(deepLink || ""))))) {
+    return res.status(400).json({ error: "invalid_request" });
+  }
   if (!deepLink || !sessionId) {
     return res.status(400).json({ error: "invalid_request", error_description: "deepLink and sessionId are required" });
   }
@@ -498,7 +509,8 @@ app.post("/session", async (req, res) => {
     // VP request
     if (isOpenId4VpDeepLink(deepLink)) {
       const verifierBase = (req.body.verifier || "http://localhost:3000").replace(/\/$/, "");
-      const result = await performPresentation({ deepLink, verifierBase, credentialType: req.body.credential, keyPath: req.body.keyPath }, sessionId);
+      const result = await performPresentation({ deepLink, verifierBase, credentialType: req.body.credential, keyPath: req.body.keyPath, proofFault: verifierFault ? fault : undefined }, sessionId);
+      if (verifierFault) return res.json(await setStatus("observed", { observation: result.observation }));
       const okPayload = await setStatus("ok", { result: result || { status: "ok" } });
       return res.json(okPayload);
     }
@@ -545,6 +557,11 @@ app.post("/session", async (req, res) => {
         });
       }
 
+      if (fault && (grantRoute !== "pre-authorized_code" ||
+          !grants["urn:ietf:params:oauth:grant-type:pre-authorized_code"]?.tx_code)) {
+        const state = await setStatus("failed", { error: "incompatible_fault" });
+        return res.status(400).json({ error: "invalid_request", state });
+      }
       if (grantRoute === "pre-authorized_code") {
         try {
           const preAuthGrant = grants["urn:ietf:params:oauth:grant-type:pre-authorized_code"];
@@ -552,7 +569,7 @@ app.post("/session", async (req, res) => {
 
           const result = await runPreAuthorizedIssuance({
             profile: activeWalletProfile,
-            walletClientId: resolveWalletClientId(process.env, req.body.walletClientId || req.body.clientId),
+            walletClientId: req.body.walletClientId || req.body.clientId,
             apiBase,
             issuerMeta,
             offerConfig: offerCfg,
@@ -563,8 +580,9 @@ app.post("/session", async (req, res) => {
             keyPath: req.body.keyPath,
             pollTimeoutMs: req.body.pollTimeoutMs,
             pollIntervalMs: req.body.pollIntervalMs,
-            userPin: pin, // Pass the pin directly
+            userPin: pin, fault, minimum,
           }, sessionId);
+          if (fault) return res.json(await setStatus("observed", { observation: result }));
           const okPayload = await setStatus("ok", { result });
           return res.json(okPayload);
         } catch (err) {
@@ -595,6 +613,7 @@ app.post("/session", async (req, res) => {
           }
 
           const issuanceArgs = {
+            minimum,
             profile: activeWalletProfile,
             walletClientId: resolveWalletClientId(process.env, req.body.walletClientId || req.body.clientId),
             apiBase,
@@ -654,6 +673,11 @@ app.post("/session", async (req, res) => {
     const failed = await setStatus("failed", { error: "Unsupported deepLink scheme" });
     return res.status(400).json({ error: "invalid_request", error_description: "Unsupported deepLink scheme", state: failed });
   } catch (e) {
+    if (e.rule && isOpenId4VpDeepLink(deepLink)) {
+      const observation = { actor: "wallet", stage: "request", rule: e.rule, session: sessionId, outcome: "rejected" };
+      const state = await setStatus("failed", { observation });
+      return res.status(400).json({ error: e.errorCode, state });
+    }
     await logError(sessionId, "[/session] error:", e);
     const failed = await setStatus("failed", { error: e.message || String(e) });
     return res.status(500).json({ error: "server_error", error_description: e.message || String(e), state: failed });
@@ -962,6 +986,7 @@ export async function discoverIssuerMetadata(credentialIssuerBase, logSessionId,
     if (meta) break;
   }
   if (!meta) throw new Error(`Issuer metadata fetch error ${lastErr}`);
+  if (meta.credential_issuer !== credentialIssuerBase) throw new Error("credential_issuer does not match issuer");
   // Normalize property names that can differ across specs/implementations
   // Prefer token_endpoint, credential_endpoint, nonce_endpoint, credential_deferred_endpoint
   if (!meta.credential_deferred_endpoint && meta.deferred_credential_endpoint) {
@@ -1027,6 +1052,9 @@ export async function discoverAuthorizationServerMetadata(
         }
         try {
           validateAuthorizationServerMetadata(meta, { grant });
+          if (meta.issuer !== authorizationServerBase) {
+            throw new Error("invalid_as_metadata: issuer does not match discovery identifier");
+          }
         } catch (e) {
           console.error("[as-meta] metadata validation failed:", e?.message || e);
           try { slog("[as-meta] validation_failed", { error: e?.message || String(e), meta }); } catch {}
@@ -1283,33 +1311,6 @@ function wrapIssuanceResult(credential, issuanceContext) {
   return { credential, issuanceContext };
 }
 
-function resolveAuthorizationServerBase(issuerMeta, apiBase, authorizationServer) {
-  const authorizationServers = Array.isArray(issuerMeta.authorization_servers)
-    ? issuerMeta.authorization_servers
-    : issuerMeta.authorization_server
-      ? [issuerMeta.authorization_server]
-      : [];
-
-  if (authorizationServers.length > 0) {
-    if (authorizationServer) {
-      if (!authorizationServers.includes(authorizationServer)) {
-        throw new Error(
-          "invalid_authorization_server: grant authorization_server must match one of the values in authorization_servers array",
-        );
-      }
-      return authorizationServer;
-    }
-    return authorizationServers[0];
-  }
-
-  if (authorizationServer) {
-    throw new Error(
-      "invalid_authorization_server: grant authorization_server MUST NOT be used when authorization_servers parameter is omitted",
-    );
-  }
-  return issuerMeta.credential_issuer || apiBase;
-}
-
 async function initializeAttestationChallengeState(asMeta) {
   const state = createAttestationChallengeState();
   if (asMeta?.challenge_endpoint) {
@@ -1487,7 +1488,7 @@ async function enforceIssuerRegistrationBeforeIssuance(issuerMeta, configuration
   issuerMeta._issuerRegistrationEvidence = evidence;
 }
 
-async function runPreAuthorizedIssuance({ profile = activeWalletProfile, walletClientId = activeWalletClientId, apiBase, issuerMeta, offerConfig = null, configurationId, preAuthorizedCode, txCodeConfig, authorizationServer, keyPath, pollTimeoutMs, pollIntervalMs, userPin }, logSessionId) {
+async function runPreAuthorizedIssuance({ profile = activeWalletProfile, walletClientId: clientIdOverride, apiBase, issuerMeta, offerConfig = null, configurationId, preAuthorizedCode, txCodeConfig, authorizationServer, keyPath, pollTimeoutMs, pollIntervalMs, userPin, fault, minimum = false }, logSessionId) {
   await enforceIssuerRegistrationBeforeIssuance(issuerMeta, configurationId, logSessionId);
   const slog = logSessionId ? makeSessionLogger(logSessionId) : (() => {});
   runGuardedSync(slog, "[preauth] profile violation", () =>
@@ -1527,48 +1528,7 @@ async function runPreAuthorizedIssuance({ profile = activeWalletProfile, walletC
   let authorizationServerIssuer = deriveAuthorizationServerIssuer(tokenEndpoint, issuerMeta.credential_issuer || apiBase);
   // If token_endpoint is not in issuer metadata, try authorization server metadata per RFC 8414
   if (!tokenEndpoint) {
-    // Check for authorization_servers array in issuer metadata
-    // Per OIDC4VCI v1.0: "If this parameter is omitted, the entity providing the Credential Issuer 
-    // is also acting as the Authorization Server, i.e., the Credential Issuer's identifier is used 
-    // to obtain the Authorization Server metadata."
-    const authorizationServers = Array.isArray(issuerMeta.authorization_servers) ? issuerMeta.authorization_servers : 
-                                  (issuerMeta.authorization_server ? [issuerMeta.authorization_server] : []);
-    
-    let asBase = null;
-    
-    if (authorizationServers.length > 0) {
-      // authorization_servers is present - use it
-      // Use grant-level authorization_server if provided (must match one in authorization_servers array)
-      if (authorizationServer) {
-        if (!authorizationServers.includes(authorizationServer)) {
-          console.error("[preauth] grant authorization_server does not match any entry in authorization_servers array");
-          try { slog("[preauth] grant authorization_server mismatch", { grantAS: authorizationServer, availableAS: authorizationServers }); } catch {}
-          throw new Error("invalid_authorization_server: grant authorization_server must match one of the values in authorization_servers array");
-        }
-        asBase = authorizationServer;
-        console.log("[preauth] using grant-level authorization_server:", asBase); 
-        try { slog("[preauth] using grant-level authorization_server", { asBase }); } catch {}
-      } else {
-        // Use first authorization server from issuer metadata
-        asBase = authorizationServers[0];
-        console.log("[preauth] using first authorization_server from issuer metadata:", asBase); 
-        try { slog("[preauth] using first authorization_server", { asBase }); } catch {}
-      }
-    } else {
-      // authorization_servers is omitted - use credential_issuer identifier as Authorization Server
-      // Per spec: "the Credential Issuer's identifier is used to obtain the Authorization Server metadata"
-      asBase = issuerMeta.credential_issuer || apiBase;
-      console.log("[preauth] authorization_servers omitted, using credential_issuer as Authorization Server:", asBase);
-      try { slog("[preauth] using credential_issuer as AS", { asBase }); } catch {}
-      
-      // Grant-level authorization_server MUST NOT be used when authorization_servers is omitted
-      if (authorizationServer) {
-        console.error("[preauth] grant authorization_server MUST NOT be used when authorization_servers is omitted");
-        try { slog("[preauth] grant authorization_server invalid when authorization_servers omitted"); } catch {}
-        throw new Error("invalid_authorization_server: grant authorization_server MUST NOT be used when authorization_servers parameter is omitted");
-      }
-    }
-    
+    const asBase = resolveAuthorizationServerBase(issuerMeta, apiBase, authorizationServer);
     try {
       const asMeta = await discoverAuthorizationServerMetadata(asBase, logSessionId, fetch, {
         grant: "pre-authorized_code",
@@ -1602,6 +1562,7 @@ async function runPreAuthorizedIssuance({ profile = activeWalletProfile, walletC
   console.log("[preauth] tokenEndpoint=", tokenEndpoint); try { slog("[preauth] tokenEndpoint", { tokenEndpoint }); } catch {}
   console.log("[preauth] requesting token..."); try { slog("[preauth] requesting token"); } catch {}
 
+  const walletClientId = resolveWalletClientId(process.env, clientIdOverride, tokenEndpoint);
   let asMetaForAttestation = issuerMeta._authorizationServerMeta || null;
   if (!asMetaForAttestation) {
     try {
@@ -1659,9 +1620,11 @@ async function runPreAuthorizedIssuance({ profile = activeWalletProfile, walletC
     () => assertCs01NoBodyClientAssertion(profile, tokenPayload, { stage: "pre-authorized token request" }),
     { stage: "pre-authorized token request" },
   );
-  const tokenRes = await httpPostFormWithAttestationChallengeRetry({
+  const tokenRes = fault === "missing-wia"
+    ? await sendMissingWiaProbe({ enabled: process.env.ITB_FAULTS_ENABLED === "true", url: tokenEndpoint, payload: tokenProbe(tokenPayload, fault, true), binding: dpopBinding, postForm: (url, body, proof, headers) => httpPostForm(url, body, logSessionId, proof, headers) })
+    : await httpPostFormWithAttestationChallengeRetry({
     url: tokenEndpoint,
-    params: tokenPayload,
+    params: fault ? tokenProbe(tokenPayload, fault, process.env.ITB_FAULTS_ENABLED === "true") : tokenPayload,
     logSessionId,
     dpopHeader: dpopJwt,
     profile,
@@ -1680,6 +1643,10 @@ async function runPreAuthorizedIssuance({ profile = activeWalletProfile, walletC
   try { slog("[preauth] tokenRes.headers", { headers: Object.fromEntries(tokenRes.headers.entries()) }); } catch {}
   
   const tokenResponseText = await tokenRes.text().catch(() => "");
+  if (fault) return {
+    actor: "issuer", stage: "token", rule: fault, session: logSessionId,
+    ...tokenObservation(tokenRes.status, tokenResponseText, fault),
+  };
   console.log("[preauth] tokenRes.body length:", tokenResponseText.length); 
   try { slog("[preauth] tokenRes.body", { length: tokenResponseText.length }); } catch {}
   
@@ -1719,7 +1686,10 @@ async function runPreAuthorizedIssuance({ profile = activeWalletProfile, walletC
   );
   let c_nonce_expires_in = tokenBody.c_nonce_expires_in;
   const issuanceContext = {
-    configurationId,
+    minimum,
+    grant: "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+    advertisedGrants: issuerMeta._authorizationServerMeta?.grant_types_supported,
+    configurationId, credentialIssuer: issuerMeta.credential_issuer, authorizationServer: authorizationServerIssuer,
     attestation: describeAttestationConfiguration(profile),
     grantRoute: "pre-authorized_code",
     attestationChallenge: attestationChallengeState.current,
@@ -2282,13 +2252,16 @@ async function validateSdJwt({ sdJwt, issuerMeta, configurationId, expectedCNonc
   let jwtVcIssuerMeta = null;
   if (!jwksUrl && issuerMeta?.credential_issuer) {
     // Fallback to JWT VC Issuer metadata endpoint (from JWT VC Issuer metadata spec)
-    const jwtVcIssuerUrl = `${issuerMeta.credential_issuer.replace(/\/$/, '')}/.well-known/jwt-vc-issuer`;
+    const issuerUrl = new URL(issuerMeta.credential_issuer);
+    const jwtVcIssuerUrl = issuerUrl.origin + "/.well-known/jwt-vc-issuer" + issuerUrl.pathname.replace(/\/$/, "");
     console.log("[sd-jwt] fetching JWT VC Issuer metadata from:", jwtVcIssuerUrl);
     try { slog("[sd-jwt] fetching jwt-vc-issuer metadata", { url: jwtVcIssuerUrl }); } catch {}
     try {
       const jwtVcRes = await fetch(jwtVcIssuerUrl);
       if (jwtVcRes.ok) {
-        jwtVcIssuerMeta = await jwtVcRes.json();
+        const discovered = await jwtVcRes.json();
+        if (discovered.issuer !== issuerMeta.credential_issuer) throw new Error("JWT VC issuer metadata mismatch");
+        jwtVcIssuerMeta = discovered;
         jwksUrl = jwtVcIssuerMeta?.jwks_uri || null;
         if (jwksUrl) {
           console.log("[sd-jwt] found jwks_uri in JWT VC Issuer metadata:", jwksUrl);

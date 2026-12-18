@@ -20,9 +20,13 @@ export async function main(env = process.env, argv = process.argv.slice(2)) {
   const modeArg = argv.find(value => value.startsWith('--trust-validation-mode='));
   const validationMode = modeArg?.split('=')[1] || 'pilot';
   if (!['pilot', 'cs18-draft'].includes(validationMode)) throw new Error('--trust-validation-mode must be pilot or cs18-draft');
-  const operationalArgs = argv.filter(value => value !== modeArg);
+  const scenarioArg = argv.find(value => value.startsWith('--scenario='));
+  const scenario = scenarioArg?.slice('--scenario='.length);
+  const operationalArgs = argv.filter(value => value !== modeArg && value !== scenarioArg);
+  if (operationalArgs.some(value => !['--dry-run', '--activate-quarantined'].includes(value))) throw new Error('Unsupported provisioning argument');
   const bodiesDir = path.join(root, 'data/trust/intended_uses');
-  const bodies = await Promise.all((await fs.readdir(bodiesDir)).filter(f => f.endsWith('.json')).sort().map(async file => ({ scenario: file.slice(0, -5), body: JSON.parse(await fs.readFile(path.join(bodiesDir, file), 'utf8')) })));
+  const bodies = await Promise.all((await fs.readdir(bodiesDir)).filter(f => f.endsWith('.json') && (scenario === undefined || f === scenario + '.json')).sort().map(async file => ({ scenario: file.slice(0, -5), body: JSON.parse(await fs.readFile(path.join(bodiesDir, file), 'utf8')) })));
+  if (!bodies.length) throw new Error('No matching intended-use declaration');
   if (operationalArgs.includes('--dry-run')) {
     console.log(JSON.stringify({ entityId, serviceId, scenarios: bodies.map(b => b.scenario), privacyUrl: 'https://www.aegean.gr/', trustValidationMode: validationMode, networkRequests: false }, null, 2));
     return true;

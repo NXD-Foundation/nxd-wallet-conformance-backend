@@ -206,3 +206,26 @@ describe("wallet-client authorization server metadata validation", () => {
     });
   });
 });
+
+describe("CS-01 authorization server selection", () => {
+  it("rejects a fallback document served for another issuer", async () => {
+    const { discoverAuthorizationServerMetadata } = await import("../src/server.js");
+    const result = await discoverAuthorizationServerMetadata("https://issuer.example/minimum", null,
+      async () => jsonResponse(validAuthCodeMeta)).catch(error => error);
+    expect(result).to.be.instanceOf(Error);
+    expect(result.message).to.include("issuer");
+  });
+  it("checks cardinality separately from grant membership", async () => {
+    const { resolveAuthorizationServerBase: select } = await import("../src/lib/authorizationServer.js");
+    const issuer = "https://issuer.example";
+    const second = issuer + "/as";
+    const resolve = (servers, grant) => select({credential_issuer:issuer,authorization_servers:servers}, issuer, grant);
+    expect(resolve(undefined)).to.equal(issuer);
+    expect(resolve([second])).to.equal(second);
+    expect(resolve([issuer,second],second)).to.equal(second);
+    for (const [servers,grant] of [[[],undefined],[undefined,issuer],[[issuer],issuer],[[issuer],second],
+      [[issuer,second],undefined],[[issuer,second],"https://other.example"]]) {
+      expect(() => resolve(servers,grant)).to.throw(/invalid_authorization_server/);
+    }
+  });
+});

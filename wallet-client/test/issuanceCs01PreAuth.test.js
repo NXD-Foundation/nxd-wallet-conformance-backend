@@ -386,3 +386,34 @@ describe("wallet-client CS-01 pre-auth issuance (Phase 6)", () => {
     });
   });
 });
+
+describe("missing WIA probe", () => {
+  it("retries a DPoP nonce challenge without adding attestation and records only an authentication rejection", async () => {
+    const { sendMissingWiaProbe, tokenObservation } = await import("../src/lib/preAuthorizedToken.js");
+    const sent = [];
+    const result = await sendMissingWiaProbe({ enabled:true, url:"https://issuer.example/token", payload:{client_id:"wallet",tx_code:"1234"}, binding:{privateJwk:{},publicJwk:{}},
+      request: async ({send}) => { await send("first-proof"); return send("nonce-proof"); },
+      postForm: async (...args) => { sent.push(args); return {status: sent.length === 1 ? 400 : 401}; } });
+    expect(result.status).to.equal(401);
+    expect(sent).to.deep.equal([["https://issuer.example/token",{client_id:"wallet",tx_code:"1234"},"first-proof",{}],["https://issuer.example/token",{client_id:"wallet",tx_code:"1234"},"nonce-proof",{}]]);
+    expect(tokenObservation(401, '{"error":"invalid_client"}', "missing-wia")).to.include({outcome:"rejected",error:"invalid_client"});
+    expect(tokenObservation(400, '{"error":"use_dpop_nonce"}', "missing-wia").outcome).to.equal("error");
+    expect(tokenObservation(400, '{"error":"invalid_grant"}', "missing-wia").outcome).to.equal("error");
+  });
+});
+
+it("missing WIA probe consumes a real DPoP nonce challenge before scoring", async () => {
+  const { sendMissingWiaProbe, tokenObservation } = await import("../src/lib/preAuthorizedToken.js");
+  const { requestWithDpopNonce, createDpopNonceState } = await import("../src/lib/dpopNonce.js");
+  const { generateKeyPair, exportJWK } = await import("jose");
+  const pair = await generateKeyPair("ES256", {extractable:true});
+  const binding = {privateJwk:await exportJWK(pair.privateKey), publicJwk:await exportJWK(pair.publicKey), nonceState:createDpopNonceState()};
+  const sends=[];
+  const response = await sendMissingWiaProbe({enabled:true,url:"https://issuer.example/token",payload:{tx_code:"1234"},binding,
+    request: options => requestWithDpopNonce({...options, signer:async ({nonce}) => nonce || "initial"}),
+    postForm: async (url,payload,proof,headers) => { sends.push({proof,headers}); return sends.length===1
+      ? new Response('{"error":"use_dpop_nonce"}',{status:400,headers:{"DPoP-Nonce":"n1"}})
+      : new Response('{"error":"invalid_client"}',{status:401}); }});
+  expect(sends).to.deep.equal([{proof:"initial",headers:{}},{proof:"n1",headers:{}}]);
+  expect(tokenObservation(response.status,await response.text(),"missing-wia").outcome).to.equal("rejected");
+});

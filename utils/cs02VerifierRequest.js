@@ -321,7 +321,7 @@ export function validateCs02JarGenerationInput({
     );
   }
   const allowedSchemes = resolveVerifierAllowedClientIdSchemes(options, dcql_query);
-  if (!allowedSchemes.has(scheme)) {
+  if (!allowedSchemes.has(scheme) && !(options.testDnsPrefix && scheme === "x509_san_dns")) {
     throw new Cs02VerifierRequestError(
       `Unsupported CS-02 client identifier scheme "${scheme}"`,
       "invalid_client",
@@ -389,7 +389,10 @@ export function validateCs02SignedJar(requestJwt, options = { strict: true }) {
     "aud",
   ];
   if (!requiresProtectedIat) requiredFields.push("iat");
-  if (!isCs07DcApiRequest) requiredFields.push("state", "response_uri");
+  if (!isCs07DcApiRequest) {
+    requiredFields.push("response_uri");
+    if (payload?.response_mode !== "direct_post.jwt" || Object.hasOwn(payload, "state")) requiredFields.push("state");
+  }
   if (isCs07DcApiRequest) requiredFields.push("expected_origins");
   for (const field of requiredFields) {
     if (payload[field] == null || payload[field] === "") {

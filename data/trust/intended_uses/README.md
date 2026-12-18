@@ -4,7 +4,7 @@ These are draft request bodies for:
 
 `POST /eudi/wrp/{RPID}/services/{SID}/intended-uses`
 
-All 13 bodies use `https://www.aegean.gr/` as the test-infrastructure privacy URL.
+All 14 bodies use `https://www.aegean.gr/` as the test-infrastructure privacy URL.
 This is a university homepage placeholder, not a dedicated privacy
 notice. HTTPS reachability returned HTTP 200 on 20 October 2026. Review the purpose and attributes against the pilot scenarios you operate.
 These files do not create registrations or issue WRPRCs by themselves.
@@ -14,6 +14,7 @@ These files do not create registrations or issue WRPRCs by themselves.
 | File | Current source |
 | --- | --- |
 | `pid-basic.json` | `data/dc-api-config.json: profiles.pid-basic` |
+| `qes-approval.json` | `utils/routeUtils.js: QES_APPROVAL_DCQL_QUERY` |
 | `qualified-signing.json` | `data/dc-api-config.json: profiles.qualified-signing` |
 | `ts12-dpc.json` | `data/dc-api-config.json: profiles.ts12-dpc` |
 | `ts12-dpc-pid.json` | `data/dc-api-config.json: profiles.ts12-dpc-pid` |
@@ -58,7 +59,8 @@ to the selected intended use; do not assume one WRPRC authorizes all these bodie
 From the repository root:
 
 ```bash
-# Lists the 13 declarations without API calls or certificate/key reads.
+# Add --scenario=qes-approval to limit a dry run or provisioning to VP-004.
+# Lists all declarations without API calls or certificate/key reads.
 node scripts/provisionRaidiamWrprc.js --dry-run
 
 # Uses verified TLS. Supply the server CA chain when it is not system-trusted.

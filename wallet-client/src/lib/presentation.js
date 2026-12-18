@@ -1,3 +1,4 @@
+import { applyVerifierProofFault, isVerifierProofFault, verifierProofObservation } from "./verifierFaults.js";
 import fetch from "node-fetch";
 import crypto from "node:crypto";
 import { computeTransactionDataHash } from "../../../utils/transactionDataHash.js";
@@ -529,6 +530,7 @@ async function buildPresentableVpTokenForSelection({
   keyPath,
   presentationDefinition,
   cs02Options,
+  proofFault,
   slog,
 }) {
   const { selectedType, matchedQuery, stored } = selection;
@@ -609,7 +611,7 @@ async function buildPresentableVpTokenForSelection({
     })
     : null;
 
-  const kbJwt = await createProofJwt({
+  let kbJwt = await createProofJwt({
     privateJwk,
     publicJwk,
     audience: kbAudience,
@@ -647,6 +649,11 @@ async function buildPresentableVpTokenForSelection({
     if (!kbPayload.iat) {
       throw new Cs02ValidationError("KB-JWT must include iat", "invalid_request");
     }
+  }
+
+  if (proofFault) {
+    if (!isSdJwt || !matchedQuery || presentationAlg !== "ES256") throw new Error("verifier proof fault requires ES256 SD-JWT DCQL presentation");
+    kbJwt = await applyVerifierProofFault(kbJwt, proofFault, privateJwk);
   }
 
   if (isMdoc) {
@@ -703,6 +710,7 @@ async function buildCs02StrictPresentation({
   credentialType,
   presentationDefinition,
   cs02Options,
+  proofFault,
   slog,
 }) {
   validateCs02PresentationQuery(payload, cs02Options, slog);
@@ -719,6 +727,7 @@ async function buildCs02StrictPresentation({
       "access_denied",
     );
   }
+  if (proofFault && dcqlSelections.length !== 1) throw new Error("verifier proof fault requires exactly one credential");
   if (
     credentialType &&
     dcqlSelections.some((selection) => selection.selectedType !== credentialType)
@@ -742,6 +751,7 @@ async function buildCs02StrictPresentation({
       keyPath,
       presentationDefinition,
       cs02Options,
+      proofFault,
       slog,
     });
     if (!responseSigner) {
@@ -771,11 +781,12 @@ async function buildCs02StrictPresentation({
 }
 
 export async function performPresentation(
-  { deepLink, verifierBase, credentialType, keyPath },
+  { deepLink, verifierBase, credentialType, keyPath, proofFault },
   logSessionId,
 ) {
   const slog = logSessionId ? makeSessionLogger(logSessionId) : () => {};
   const cs02Options = resolveCs02ValidationOptions(process.env);
+  if (proofFault && (process.env.ITB_FAULTS_ENABLED !== "true" || !isVerifierProofFault(proofFault) || !cs02Options.strict)) throw new Error("invalid verifier proof fault");
   let presentationResponseUri = null;
   let presentationState = null;
   try {
@@ -855,6 +866,7 @@ export async function performPresentation(
 
     let responseMode =
       payload.response_mode || (cs02Options.strict ? "direct_post.jwt" : "direct_post");
+    if (proofFault && responseMode !== "direct_post.jwt") throw new Error("verifier proof fault requires direct_post.jwt");
     const responseUri = payload.response_uri; // our routes embed this
     // If the response_uri suggests direct_post.jwt, force that mode for compatibility
     if (responseUri && /direct_post\.jwt/i.test(responseUri)) {
@@ -1085,6 +1097,7 @@ export async function performPresentation(
         credentialType,
         presentationDefinition,
         cs02Options,
+        proofFault,
         slog,
       });
     }
@@ -1652,6 +1665,7 @@ export async function performPresentation(
       typeof presentation_submission,
     );
     console.log("[present] Full request body:", JSON.stringify(body, null, 2));
+    if (proofFault) return { observation: { ...verifierProofObservation(proofFault, res.status, responseBody), session: logSessionId } };
     if (!res.ok) {
       // Compatibility fallback for some verifiers expecting JWE payload object instead of JWT inside direct_post.jwt
 

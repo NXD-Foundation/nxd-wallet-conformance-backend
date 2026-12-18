@@ -3,13 +3,14 @@ import sinon from 'sinon';
 import { SERVER_URL } from '../utils/routeUtils.js';
 
 describe('PAR shared Redis storage regression', () => {
-  let cache, router, sandbox, validateCs01ParRequiredParameters;
+  let cache, router, sandbox, validateCs01ParRequiredParameters, hasPushedAuthorizationRequest;
   before(async () => {
     process.env.ALLOW_NO_REDIS = 'true';
     cache = await import('../services/cacheServiceRedis.js');
     const module = await import('../routes/issue/codeFlowSdJwtRoutes.js');
     router = module.default;
     validateCs01ParRequiredParameters = module.validateCs01ParRequiredParameters;
+    hasPushedAuthorizationRequest = module.hasPushedAuthorizationRequest;
   });
   beforeEach(() => {
     sandbox = sinon.createSandbox();
@@ -111,8 +112,34 @@ describe('PAR shared Redis storage regression', () => {
     });
   }
 
+  it('recognizes only nonblank pushed request URIs', () => {
+    for (const value of [undefined, null, '', '  ', ['urn:one','urn:two']]) assert.equal(hasPushedAuthorizationRequest(value), false);
+    assert.equal(hasPushedAuthorizationRequest('urn:request:one'), true);
+  });
+
+  it('returns HTTP 400 for a direct authorization request without PAR', async () => {
+    const express = (await import('express')).default;
+    const request = (await import('supertest')).default;
+    const app = express().use(router);
+    const response = await request(app).get('/authorize').query({client_id:'wallet', issuer_state:'session', response_type:'code',
+      redirect_uri:'https://wallet.example/callback', code_challenge:'challenge', code_challenge_method:'S256',
+      state:'state', scope:'urn:eu.europa.ec.eudi:pid:1'}).expect(400);
+    assert.equal(response.body.error, 'invalid_request');
+  });
+
+  it('rejects direct authorization without a pushed request URI', async () => {
+    const handler = router.stack.find(layer => [layer.route?.path].flat().includes('/authorize')).route.stack[0].handle;
+    const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+      json(body) { this.body = body; return this; }, getHeaders() { return {}; }, on() { return this; } };
+    await handler({ query: { client_id: 'wallet', issuer_state: 'session', response_type: 'code',
+      redirect_uri: 'https://wallet.example/callback', code_challenge: 'challenge', code_challenge_method: 'S256',
+      state: 'state', scope: 'urn:eu.europa.ec.eudi:pid:1' }, headers: {} }, res);
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.error, 'invalid_request');
+  });
+
   async function authorize() {
-    const handler = router.stack.find(layer => layer.route?.path === '/authorize').route.stack[0].handle;
+    const handler = router.stack.find(layer => [layer.route?.path].flat().includes('/authorize')).route.stack[0].handle;
     const res = {
       statusCode: 200, headers: {},
       status(code) { this.statusCode = code; return this; },
@@ -125,7 +152,8 @@ describe('PAR shared Redis storage regression', () => {
     return res;
   }
 
-  it('authorizes a PAR request retrieved from Redis without process-local PAR state', async () => {
+  for (const dynamic of [false, true]) {
+  it('redirects with a resolved PID code after Redis PAR, dynamic=' + dynamic, async () => {
     sandbox.stub(cache.client, 'isReady').get(() => true);
     const par = {
       client_id: 'wallet', issuerState: 'session', state: 'wallet-state',
@@ -136,7 +164,7 @@ describe('PAR shared Redis storage regression', () => {
     };
     sandbox.stub(cache.client, 'get').callsFake(async key => {
       if (key === 'par-requests:urn:test:shared') return JSON.stringify(par);
-      if (key === 'code-flow-sessions:session') return JSON.stringify({ requests: {}, results: {}, isDynamic: false });
+      if (key === 'code-flow-sessions:session') return JSON.stringify({ requests: {}, results: {}, isDynamic: dynamic, client_id_scheme: 'x509_san_dns' });
       return null;
     });
     const writes = [];
@@ -150,6 +178,7 @@ describe('PAR shared Redis storage regression', () => {
     const storedSession = writes.find(([key]) => key === 'code-flow-sessions:session');
     assert.equal(JSON.parse(storedSession[2]).nonce, 'par-nonce-value');
   });
+  }
 
   it('ignores front-channel authorization_details when scope-only PAR is resolved from Redis', async () => {
     sandbox.stub(cache.client, 'isReady').get(() => true);
@@ -167,7 +196,7 @@ describe('PAR shared Redis storage regression', () => {
     });
     const writes = [];
     sandbox.stub(cache.client, 'setEx').callsFake(async (...args) => writes.push(args));
-    const handler = router.stack.find(layer => layer.route?.path === '/authorize').route.stack[0].handle;
+    const handler = router.stack.find(layer => [layer.route?.path].flat().includes('/authorize')).route.stack[0].handle;
     const res = {
       statusCode: 200, headers: {},
       status(code) { this.statusCode = code; return this; },
@@ -213,7 +242,7 @@ describe('PAR shared Redis storage regression', () => {
       redirect(code, url) { this.statusCode = code; this.location = url; return this; },
       getHeaders() { return this.headers; }, on() { return this; },
     };
-    const handler = router.stack.find(layer => layer.route?.path === '/authorize').route.stack[0].handle;
+    const handler = router.stack.find(layer => [layer.route?.path].flat().includes('/authorize')).route.stack[0].handle;
     await handler({ query: { request_uri: 'urn:test:shared' }, headers: {} }, res);
     assert.equal(res.statusCode, 302);
     assert.ok(log.calledWith('client_metadata was missing'));

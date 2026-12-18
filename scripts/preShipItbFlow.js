@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import net from "node:net";
 import { mkdtemp, writeFile, readFile } from "node:fs/promises";
@@ -8,12 +7,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { preparePreShipMetadataSigningMaterial } from "./preShipItbMaterial.js";
 import {
-  CASES,
+  runPassed,
+  selectCases,
+  judgeWalletRejection,
+  judgeRejection,
+  judgeMinimumIssuance,
+  judgeProducerOffer,
   caseRequest,
   checkInvocationLink,
   classifyWalletFailure,
   judgeIssueStatus,
   judgeVerificationStatus,
+  judgeApplicability,
   walletSessionBody,
 } from "./preShipItbCases.js";
 
@@ -21,19 +26,21 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const trustFramework = !process.argv.includes("--no-trust");
 const CASE_TIMEOUT_MS = 180_000;
 const children = [];
-const temporaryDirectories = [];
+
+function declaredCapabilities() {
+  if (!process.env.ITB_CAPABILITIES) return {};
+  const parsed = JSON.parse(process.env.ITB_CAPABILITIES);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("ITB_CAPABILITIES must be a JSON object of capability names to booleans");
+  }
+  return parsed;
+}
 
 function selectedCases() {
   const arg = process.argv.find((item) => item.startsWith("--case="));
   const raw = arg ? arg.slice("--case=".length) : process.env.PRE_SHIP_CASES;
-  if (!raw) return CASES;
-  const ids = raw.split(",").map((id) => id.trim()).filter(Boolean);
-  const selected = CASES.filter((entry) => ids.includes(entry.id));
-  const missing = ids.filter((id) => !CASES.some((entry) => entry.id === id));
-  if (missing.length > 0 || selected.length === 0) {
-    throw new Error(`Unknown case ${missing.join(", ") || raw}. Known cases: ${CASES.map((entry) => entry.id).join(", ")}`);
-  }
-  return selected;
+  const ids = raw?.split(",").map(id => id.trim()).filter(Boolean);
+  return selectCases(ids, {trust: trustFramework, faults: process.env.ITB_FAULTS_ENABLED === "true"});
 }
 
 function portOpen(port) {
@@ -195,9 +202,6 @@ function stopChildren() {
   if (startedRedisContainer) {
     spawn("docker", ["stop", "pre-ship-redis"], { stdio: "ignore" });
   }
-  for (const directory of temporaryDirectories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true });
-  }
 }
 
 async function ensureRedis() {
@@ -232,7 +236,7 @@ async function ensureRedis() {
   throw new Error("Redis is not accepting connections on localhost:6379, and the test container did not become ready");
 }
 
-async function ensureIssuer(issuer, metadataSigningP12Path) {
+async function ensureIssuer(issuer) {
   const ready = async () => {
     const response = await requestJson(`${issuer}/.well-known/openid-credential-issuer`, { timeoutMs: 3_000 });
     return response.httpStatus === 200 && response.body && typeof response.body === "object";
@@ -245,11 +249,11 @@ async function ensureIssuer(issuer, metadataSigningP12Path) {
   if (await portOpen(3000)) {
     throw new Error(`Port 3000 is in use, and ${issuer} is not serving issuer metadata. Stop that process or start it with SERVER_URL=${issuer}`);
   }
+  if (trustFramework) preparePreShipMetadataSigningMaterial();
   console.log("Starting issuer");
   spawnService("node", ["server.js"], {
     ...process.env,
     SERVER_URL: issuer,
-    ...(metadataSigningP12Path ? { ISSUER_METADATA_SIGNING_P12_PATH: metadataSigningP12Path } : {}),
     VERIFIER_CS02_COMPATIBILITY: "",
     CS02_COMPATIBILITY: "",
   }, root);
@@ -299,13 +303,23 @@ async function failureExcerpt(issuer, wallet, sessionId) {
   return parts.join("\n");
 }
 
-async function runCase(testCase, { issuer, wallet }) {
+async function runCase(testCase, { issuer, wallet }, run, control) {
   const sessionId = randomUUID();
   const started = Date.now();
   try {
     const created = await requestJson(`${issuer}${testCase.path}?${caseRequest(testCase, sessionId, { trustFramework })}`);
     if (created.httpStatus !== 200 || !created.body?.deepLink) {
       return { id: testCase.id, result: "fail", detail: `offer HTTP ${created.httpStatus}`, sessionId, ms: Date.now() - started };
+    }
+    if (testCase.kind === "producer") {
+      const offerUri = new URL(created.body.deepLink).searchParams.get("credential_offer_uri");
+      if (!offerUri) return { id: testCase.id, result: "inconclusive", sessionId };
+      const retrieved = await requestJson(offerUri);
+      if (retrieved.httpStatus !== 200 || !retrieved.body?.credential_issuer) return { id: testCase.id, result: "inconclusive", sessionId };
+      const credentialIssuer = new URL(retrieved.body.credential_issuer);
+      const metadata = await requestJson(credentialIssuer.origin + "/.well-known/openid-credential-issuer" + credentialIssuer.pathname);
+      const result = metadata.httpStatus === 200 ? judgeProducerOffer(testCase.producerFault, metadata.body, retrieved.body) : "inconclusive";
+      return { id: testCase.id, result, sessionId, ms: Date.now() - started };
     }
     if (testCase.kind === "present") {
       const link = checkInvocationLink({
@@ -315,6 +329,7 @@ async function runCase(testCase, { issuer, wallet }) {
         scheme: testCase.scheme,
         method: testCase.method,
         requestPath: testCase.requestPath,
+        requestFault: testCase.requestFault,
       });
       if (!link.ok) return { id: testCase.id, result: "fail", detail: link.reason, sessionId, ms: Date.now() - started };
     }
@@ -325,19 +340,39 @@ async function runCase(testCase, { issuer, wallet }) {
     const walletResponse = await requestJson(`${wallet}/session`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(walletSessionBody({
+      body: JSON.stringify({ profile: testCase.walletProfile, fault: testCase.fault, ...walletSessionBody({
         deepLink: created.body.deepLink,
         sessionId,
         issuer,
         pin,
         trustFramework,
-      })),
+      }) }),
     });
+    if (testCase.requestFault) {
+      const result = judgeWalletRejection(testCase, walletResponse.body, sessionId, run, control);
+      return { id: testCase.id, result, sessionId, ms: Date.now() - started };
+    }
+    if (testCase.fault) {
+      const expected = { run, attempt: 1, id: testCase.id, session: sessionId, actor: "issuer",
+        stage: "token", rule: testCase.fault, error: testCase.error };
+      const { observation, status } = walletResponse.body || {};
+      const result = status === "observed" && observation && observation.outcome !== "error"
+        ? judgeRejection(expected, control, [{ ...observation, run, attempt: 1, id: testCase.id }])
+        : "error";
+      return { id: testCase.id, result, sessionId, ms: Date.now() - started };
+    }
     if (walletResponse.httpStatus !== 200 || walletResponse.body?.status !== "ok") {
       const text = walletResponse.body?.error_description || walletResponse.body?.error || JSON.stringify(walletResponse.body);
       const classified = classifyWalletFailure(testCase, text, { trustFramework });
       const excerpt = await failureExcerpt(issuer, wallet, sessionId);
       return { id: testCase.id, ...classified, detail: [classified.detail, excerpt].filter(Boolean).join("\n"), sessionId, ms: Date.now() - started };
+    }
+    if (testCase.walletProfile && walletResponse.body.result?.issuanceContext?.minimum !== true) {
+      return { id: testCase.id, result: "error", detail: "minimum wallet evidence missing", sessionId };
+    }
+    if (testCase.profile) {
+      const result = judgeMinimumIssuance(testCase, issuer, walletResponse.body.result);
+      if (result !== "pass") return { id: testCase.id, result, sessionId, ms: Date.now() - started };
     }
     const statusUrl = testCase.kind === "issue"
       ? `${issuer}/issueStatus?${new URLSearchParams({ sessionId })}`
@@ -350,7 +385,7 @@ async function runCase(testCase, { issuer, wallet }) {
     }
     return { id: testCase.id, result: "pass", sessionId, ms: Date.now() - started };
   } catch (error) {
-    return { id: testCase.id, result: "fail", detail: error.message || String(error), sessionId, ms: Date.now() - started };
+    return { id: testCase.id, result: ["AbortError", "TimeoutError"].includes(error.name) ? "inconclusive" : "error", detail: error.message || String(error), sessionId, ms: Date.now() - started };
   }
 }
 
@@ -366,27 +401,32 @@ async function main() {
   const cases = selectedCases();
   await ensureRedis();
   const urls = await resolveUrls();
-  const metadataMaterial = trustFramework
-    ? await preparePreShipMetadataSigningMaterial({ root, env: process.env, temporaryDirectories })
-    : null;
-  await ensureIssuer(urls.issuer, metadataMaterial?.path);
+  await ensureIssuer(urls.issuer);
   await ensureWallet(urls.wallet);
+  const run = randomUUID();
+  const capabilities = declaredCapabilities();
   const results = [];
   let stopPresentations = false;
   for (const testCase of cases) {
+    if (judgeApplicability(testCase, capabilities) === "not-applicable") {
+      results.push({ id: testCase.id, result: "not-applicable", detail: testCase.capability });
+      continue;
+    }
     if (stopPresentations && testCase.kind === "present") {
       results.push({ id: testCase.id, result: "skipped", detail: "stopped after a counterpart gap" });
       continue;
     }
     console.log(`\n${testCase.id} ${testCase.path}`);
-    const outcome = await runCase(testCase, urls);
+    const control = results.find(r => r.id === testCase.control)?.result;
+    const outcome = testCase.control && control !== "pass"
+      ? { id: testCase.id, result: "error", detail: "missing successful control " + testCase.control }
+      : await runCase(testCase, urls, run, control);
     results.push(outcome);
     console.log(`${outcome.result} ${outcome.sessionId || ""}`);
     if (outcome.result === "counterpart-stop") stopPresentations = true;
   }
   printResults(results);
-  const failed = results.some((result) => result.result === "fail" || result.result === "counterpart-stop");
-  process.exitCode = failed ? 1 : 0;
+  process.exitCode = runPassed(cases, results, capabilities) ? 0 : 1;
 }
 
 process.on("SIGINT", () => {

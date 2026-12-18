@@ -38,7 +38,7 @@ import {
 import { makeSessionLogger, logHttpRequest, logHttpResponse } from "../../utils/sessionLogger.js";
 import { loadVerifierEncryptionKey } from "../../utils/verifierEncryptionKeys.js";
 import redirectUriRouter from "../redirectUriRoutes.js";
-import x509Router from "./x509Routes.js";
+import x509Router, { minimumVerifier } from "./x509Routes.js";
 import didRouter from "./didRoutes.js";
 import didJwkRouter from "./didJwkRoutes.js";
 import { verifyMdlToken, validateMdlClaims } from "../../utils/mdlVerification.js";
@@ -420,6 +420,7 @@ verifierRouter.use("/redirect-uri", redirectUriRouter);
 *********************************************************** */
 // Use the x509 specific router
 verifierRouter.use("/x509", x509Router);
+verifierRouter.get("/verifier/minimum", ...minimumVerifier);
 
 /*  *******************************************************
   using : CLIENT_ID_SCHEME did:web

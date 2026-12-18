@@ -1,3 +1,4 @@
+import { protocolIssuer } from "./minimumIssuer.js";
 // Pilot role assignments. Payment and SCA credentials stay off these lists.
 // The BU6 Swedish PID, EU Company Certificate, and Power of X sit on the role
 // named by the workbook's legal category.
@@ -39,5 +40,5 @@ export function assertProfileCredential(id, credentialConfigurationId) {
 }
 
 export function sessionIssuerUrl(base, session) {
-  return session?.issuerProfile ? profileIssuerUrl(base, session.issuerProfile) : base;
+  return session?.issuerProfile ? profileIssuerUrl(base, session.issuerProfile) : protocolIssuer(base, session);
 }

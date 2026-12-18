@@ -74,7 +74,7 @@ describe("wallet issuer metadata discovery", () => {
     expect(error?.message).to.include("signed issuer metadata is required");
   });
 
-  it("accepts a credential_issuer mismatch when the session is not trust-enabled", async () => {
+  it("rejects a credential_issuer mismatch when the session is not trust-enabled", async () => {
     const metadata = {
       credential_issuer: "https://other.example",
       credential_endpoint: "https://issuer.example/credential",
@@ -84,11 +84,11 @@ describe("wallet issuer metadata discovery", () => {
       status: 200,
       headers: { get: () => "application/json" },
       json: async () => metadata,
-    }));
-    expect(result.credential_issuer).to.equal("https://other.example");
+    })).catch(e => e);
+    expect(result.message).to.include("credential_issuer does not match");
   });
 
-  it("rejects a signed credential_issuer mismatch only for a trust-enabled session", async () => {
+  it("rejects a signed credential_issuer mismatch with and without trust", async () => {
     const token = await signedIssuerMetadata({
       sub: "https://issuer.example",
       credential_issuer: "https://other.example",
@@ -100,8 +100,8 @@ describe("wallet issuer metadata discovery", () => {
       headers: { get: () => "application/jwt" },
       text: async () => token,
     });
-    const compatibility = await discoverIssuerMetadata("https://issuer.example", null, fetchImpl);
-    expect(compatibility.credential_issuer).to.equal("https://other.example");
+    const compatibility = await discoverIssuerMetadata("https://issuer.example", null, fetchImpl).catch(e => e);
+    expect(compatibility.message).to.include("credential_issuer does not match");
 
     let error;
     try {
