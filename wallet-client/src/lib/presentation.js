@@ -32,6 +32,7 @@ import {
 } from "./dcqlCredentialSelection.js";
 import {
   filterSdJwtByDcqlClaims,
+  selectMinimumPresentation,
   sdJwtWithoutKbJwt,
 } from "./sdJwtDisclosureSelection.js";
 import { resolvePresentationKeyBinding } from "./presentationKeyBinding.js";
@@ -531,6 +532,7 @@ async function buildPresentableVpTokenForSelection({
   presentationDefinition,
   cs02Options,
   proofFault,
+  minimum = false,
   slog,
 }) {
   const { selectedType, matchedQuery, stored } = selection;
@@ -551,7 +553,12 @@ async function buildPresentableVpTokenForSelection({
 
   const isMdoc = isMdocCredential(vpToken);
   const isSdJwt = !isMdoc && typeof vpToken === "string" && vpToken.includes("~");
-  if (isSdJwt && matchedQuery) {
+  let presentationContext = null;
+  if (isSdJwt && matchedQuery && minimum) {
+    const selected = selectMinimumPresentation(vpToken, matchedQuery);
+    vpToken = selected.sdJwt;
+    presentationContext = selected.presentationContext;
+  } else if (isSdJwt && matchedQuery) {
     const before = vpToken;
     vpToken = filterSdJwtByDcqlClaims(vpToken, matchedQuery);
     try {
@@ -691,6 +698,7 @@ async function buildPresentableVpTokenForSelection({
 
   return {
     vpToken,
+    presentationContext,
     responseSigner: {
       privateJwk,
       publicJwk,
@@ -711,6 +719,7 @@ async function buildCs02StrictPresentation({
   presentationDefinition,
   cs02Options,
   proofFault,
+  minimum = false,
   slog,
 }) {
   validateCs02PresentationQuery(payload, cs02Options, slog);
@@ -740,6 +749,7 @@ async function buildCs02StrictPresentation({
 
   const grouped = new Map();
   let responseSigner = null;
+  let presentationContext = null;
   for (const selection of dcqlSelections) {
     const presentationResult = await buildPresentableVpTokenForSelection({
       selection,
@@ -752,8 +762,22 @@ async function buildCs02StrictPresentation({
       presentationDefinition,
       cs02Options,
       proofFault,
+      minimum,
       slog,
     });
+    if (minimum && !presentationResult.presentationContext) {
+      throw new Error("minimum presentation requires requested disclosures");
+    }
+    if (presentationResult.presentationContext) {
+      const next = presentationResult.presentationContext;
+      presentationContext = presentationContext ? {
+        minimum: true,
+        requested: presentationContext.requested + next.requested,
+        presented: presentationContext.presented + next.presented,
+        withheld: presentationContext.withheld + next.withheld,
+        unrequested: presentationContext.unrequested + next.unrequested,
+      } : next;
+    }
     if (!responseSigner) {
       responseSigner = presentationResult.responseSigner;
     }
@@ -776,12 +800,13 @@ async function buildCs02StrictPresentation({
       })),
     ),
     presentation_submission: undefined,
+    presentationContext,
     responseSigner,
   };
 }
 
 export async function performPresentation(
-  { deepLink, verifierBase, credentialType, keyPath, proofFault },
+  { deepLink, verifierBase, credentialType, keyPath, proofFault, minimum = false },
   logSessionId,
 ) {
   const slog = logSessionId ? makeSessionLogger(logSessionId) : () => {};
@@ -981,6 +1006,7 @@ export async function performPresentation(
         throw new Error("CS-03 request does not contain credential query ids");
       }
 
+      if (minimum) throw new Error("minimum presentation requires requested disclosures");
       const signatureRequests = Array.isArray(cs03Request.qesRequest.signatureRequests)
         ? cs03Request.qesRequest.signatureRequests
         : [];
@@ -1098,17 +1124,20 @@ export async function performPresentation(
         presentationDefinition,
         cs02Options,
         proofFault,
+        minimum,
         slog,
       });
     }
 
     let vpTokenValue;
     let presentation_submission;
+    let presentationContext = null;
 
     if (cs02PresentationResult) {
       vpTokenValue = cs02PresentationResult.vpTokenValue;
       presentation_submission = cs02PresentationResult.presentation_submission;
       responseSigner = cs02PresentationResult.responseSigner;
+      presentationContext = cs02PresentationResult.presentationContext || null;
     } else {
     // Determine which wallet credential to use: DCQL first, then PEX / heuristics
     const hasDcqlCredentials =
@@ -1218,7 +1247,11 @@ export async function performPresentation(
       slog("[present] credential type", { isMdoc, isSdJwt });
     } catch {}
 
-    if (isSdJwt && matchedDcqlQuery) {
+    if (isSdJwt && matchedDcqlQuery && minimum) {
+      const selected = selectMinimumPresentation(vpToken, matchedDcqlQuery);
+      vpToken = selected.sdJwt;
+      presentationContext = selected.presentationContext;
+    } else if (isSdJwt && matchedDcqlQuery) {
       const before = vpToken;
       vpToken = filterSdJwtByDcqlClaims(vpToken, matchedDcqlQuery);
       try {
@@ -1490,6 +1523,11 @@ export async function performPresentation(
 
     } // end legacy compatibility presentation path
 
+    if (minimum && (!presentationContext || presentationContext.unrequested !== 0)) {
+      throw new Error("minimum presentation requires requested disclosures");
+    }
+    const withPresentationContext = (result) => presentationContext ? { ...result, presentationContext } : result;
+
     // Send the credential token (SD-JWT, mdoc DeviceResponse, or JWT VC)
     // Per OpenID4VP spec:
     // - direct_post: application/x-www-form-urlencoded with vp_token (+ optional presentation_submission)
@@ -1756,9 +1794,9 @@ export async function performPresentation(
               );
             }
             try {
-              return JSON.parse(res2Text);
+              return withPresentationContext(JSON.parse(res2Text));
             } catch {
-              return { status: "ok" };
+              return withPresentationContext({ status: "ok" });
             }
           }
         } catch (e) {
@@ -1801,7 +1839,7 @@ export async function performPresentation(
         await fetch(result.redirect_uri);
       } catch {}
     }
-    return result;
+    return withPresentationContext(result);
   } catch (e) {
     if (cs02Options.strict && presentationResponseUri) {
       await submitCs02PresentationErrorResponse(presentationResponseUri, {

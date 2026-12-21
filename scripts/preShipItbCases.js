@@ -15,16 +15,17 @@ import { inventory, validateInventory } from "./interopInventory.js";
 import { expectedGrantTypes, minimumUrl, selectedAuthorizationServer } from "../utils/minimumIssuer.js";
 const preAuthorizedGrant = "urn:ietf:params:oauth:grant-type:pre-authorized_code";
 
-function runnerCase({ id, request, control, fault, error, classification, capability }) {
+function runnerCase({ id, request, control, fault, error, classification, capability, stage, actor }) {
   return { id, ...request, ...(control && { control }), ...(fault && { fault, error }),
-    ...(classification && { classification }), ...(capability && { capability }) };
+    ...(classification && { classification }), ...(capability && { capability }),
+    ...(stage && { stage }), ...(actor && { actor }) };
 }
 
 const active = inventory.cases.filter(c => c.local);
 export const CASES = active.filter(c => c.suite === "CTS-1.1").map(runnerCase);
 export const minimumCases = active.filter(c => c.request?.profile && !c.producerFault).map(runnerCase);
 export const producerCases = active.filter(c => c.producerFault).map(c => ({ ...runnerCase(c), producerFault: c.producerFault }));
-export const issuerCases = active.filter(c => c.walletProfile).map(c => ({
+export const issuerCases = active.filter(c => c.walletProfile && !c.trust).map(c => ({
   ...CASES.find(entry => entry.id === c.control), ...runnerCase(c), walletProfile: c.walletProfile,
 }));
 export const tokenCases = active.filter(c => c.fault).map(c => ({
@@ -32,12 +33,17 @@ export const tokenCases = active.filter(c => c.fault).map(c => ({
 }));
 export const presentationCases = active.filter(c => c.trust).map(c => {
   const baseline = CASES.find(entry => entry.id === c.control);
-  return { ...baseline, ...runnerCase(c), requestFault: c.requestFault, path: c.path || baseline.path };
+  return { ...baseline, ...runnerCase(c), requestFault: c.requestFault, path: c.path || baseline.path,
+    ...(c.walletProfile && { walletProfile: c.walletProfile }) };
 });
-validateInventory(inventory, [...CASES, ...minimumCases, ...producerCases, ...issuerCases, ...tokenCases, ...presentationCases]);
+export const verifierCases = active.filter(c => c.vendorFault).map(c => {
+  const baseline = CASES.find(entry => entry.id === c.control);
+  return { ...baseline, ...runnerCase(c), fault: c.vendorFault, actor: "verifier", stage: "response", error: c.error };
+});
+validateInventory(inventory, [...CASES, ...minimumCases, ...producerCases, ...issuerCases, ...tokenCases, ...presentationCases, ...verifierCases]);
 
 export function selectCases(ids, {trust, faults}) {
-  const additional = trust ? presentationCases.filter(c => !c.requestFault || faults)
+  const additional = trust ? [...presentationCases.filter(c => !c.requestFault || faults), ...(faults ? verifierCases : [])]
     : [...minimumCases, ...issuerCases, ...(faults ? [...producerCases, ...tokenCases] : [])];
   // Trust presentations need the PID before the later mdoc and legacy issuance cases.
   const available = [...CASES];
@@ -177,6 +183,15 @@ export function judgeRejection(expected, control, events) {
   const rejected = matched.filter(e => e.outcome === "rejected" && e.rule === expected.rule);
   if (!rejected.length) return "inconclusive";
   if (expected.error && rejected.some(e => e.error !== expected.error)) return "fail";
+  return "pass";
+}
+
+export function judgeMinimumPresentation(result) {
+  const context = result?.presentationContext;
+  if (!context) return "error";
+  const counts = [context.requested, context.presented, context.withheld];
+  if (context.minimum !== true || context.unrequested !== 0) return "fail";
+  if (counts.some((count) => !Number.isInteger(count) || count < 0) || context.requested !== context.presented) return "fail";
   return "pass";
 }
 

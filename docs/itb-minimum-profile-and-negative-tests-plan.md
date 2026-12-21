@@ -12,6 +12,12 @@ The first release covers CS-01 issuance and CS-02 presentation. A green result m
 4. Implement protocol behavior here. The companion repository at `/home/ni/code/java/ewc-poc` owns the catalog under `itb-catalog-suites/01-base-protocols`, scriptlets and vendor verdicts. Add suite `we-build-cs01-cs02-interop` alongside CTS v1.1. Use `getcredentialrequestallparams` for generation query inputs. Blank values are dropped. Verify the wallet session POST body separately. Keep protocol logic out of the messaging service.
 5. The local runner uses [preShipItbCases.js](../scripts/preShipItbCases.js) and [preShipItbFlow.js](../scripts/preShipItbFlow.js). It does not execute the Java XML. Verify both runners against the same case definitions and verdict fixtures. Keep existing pre-ship commands working.
 
+## Status
+
+Checkboxes below stay open until the named deliverable has execution evidence. A configured inventory row is not that evidence.
+
+`node scripts/conformanceCoverage.js` reports configured entries and `execution: not-run`. Its `pending` list is only the cases with neither a local runner entry nor a catalog entry. `missingCatalog` and `missingLocal` list each missing side on its own, including catalog-only verifier faults and local-only rows. Those lists do not make a combined release gate. `MIN-VER-001` now has a local runner entry and a catalog entry. Neither has been executed.
+
 ## Phase 0 — Requirements, positive controls and scoring
 
 ### Authoritative inventory
@@ -210,7 +216,7 @@ The following IDs reserve coverage. Activate a row only after Phase 0 confirms t
 | NEG-ISS-001 | `wrong-tx-code` | Issuer returns `invalid_grant` |
 | NEG-ISS-002 | `missing-tx-code` | Issuer returns `invalid_request` |
 | NEG-ISS-003 | `missing-wia` at pre-authorized token endpoint | Issuer rejects unauthenticated request |
-| NEG-ISS-004 | `bypass-par` | Check §7.3 receiver duty before scoring direct authorization |
+| NEG-ISS-004 | `bypass-par` | Issuer returns `invalid_request` |
 | MIN-VER-001 | Minimum wallet, requested disclosures only | Verifier accepts valid response |
 | NEG-VER-001 | `wrong-proof-nonce` | Verifier rejects nonce binding |
 | NEG-VER-002 | `invalid-proof-signature` inside valid protected response | Verifier rejects presentation proof |

@@ -3,6 +3,7 @@ import { createHash } from "crypto";
 import {
   filterSdJwtByDcqlClaims,
   sdJwtWithoutKbJwt,
+  selectMinimumPresentation,
 } from "../src/lib/sdJwtDisclosureSelection.js";
 import { Cs02ValidationError } from "../src/lib/cs02RequestValidation.js";
 
@@ -23,6 +24,29 @@ function disclosureDigest(encodedDisclosure) {
 }
 
 describe("sdJwtDisclosureSelection", () => {
+  it("limits a minimum presentation to the requested disclosure and withholds the other", () => {
+    const familyName = disclosure("family_name", "Neslo");
+    const givenName = disclosure("given_name", "Alice");
+    const sdJwt = `${unsignedJwt({
+      vct: "urn:test",
+      _sd_alg: "sha-256",
+      _sd: [disclosureDigest(familyName), disclosureDigest(givenName)],
+    })}~${familyName}~${givenName}~`;
+    const selected = selectMinimumPresentation(sdJwt, {
+      id: "cmwallet", format: "dc+sd-jwt", claims: [{ path: ["family_name"] }],
+    });
+    expect(sdJwtWithoutKbJwt(selected.sdJwt).disclosures).to.deep.equal([familyName]);
+    expect(selected.presentationContext).to.deep.equal({
+      minimum: true, requested: 1, presented: 1, withheld: 1, unrequested: 0,
+    });
+    expect(() => selectMinimumPresentation(sdJwt, { id: "cmwallet", format: "dc+sd-jwt" }))
+      .to.throw(/requested disclosures/);
+    expect(() => selectMinimumPresentation(sdJwt, { id: "cmwallet", format: "dc+sd-jwt", claims: [] }))
+      .to.throw(/requested disclosures/);
+    expect(() => selectMinimumPresentation(sdJwt, { id: "cmwallet", format: "mso_mdoc", claims: [{ path: ["family_name"] }] }))
+      .to.throw(/requested disclosures/);
+  });
+
   it("filters SD-JWT disclosures to the requested DCQL claim paths", () => {
     const familyName = disclosure("family_name", "Neslo");
     const givenName = disclosure("given_name", "Alice");

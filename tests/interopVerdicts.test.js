@@ -98,6 +98,49 @@ it("scores only correlated VP rejection events, never a generic wallet error", (
   assert.equal(runner.caseRequest(entry,"s").get("fault"),"missing-verifier-info");
 });
 
+it("selects the bypass-PAR probe only with its authorization-code control when faults are enabled", () => {
+  const bypass = runner.tokenCases.find(c => c.id === "NEG-ISS-004");
+  assert.equal(bypass.fault, "bypass-par");
+  assert.equal(bypass.stage, "authorization");
+  assert.equal(bypass.error, "invalid_request");
+  assert.deepEqual(runner.selectCases(["NEG-ISS-004"], { trust: false, faults: true }).map(c => c.id), ["VCI-001", "NEG-ISS-004"]);
+  assert.throws(() => runner.selectCases(["NEG-ISS-004"], { trust: false, faults: false }));
+  const expected = { run: "r", id: "NEG-ISS-004", session: "s", attempt: 1, actor: "issuer", stage: "authorization", rule: "bypass-par", error: "invalid_request" };
+  const rejection = { ...expected, outcome: "rejected" };
+  assert.equal(runner.judgeRejection(expected, "pass", [rejection]), "pass");
+  assert.equal(runner.judgeRejection(expected, "pass", [{ ...rejection, outcome: "accepted" }]), "fail");
+  assert.equal(runner.judgeRejection(expected, "fail", [rejection]), "error");
+});
+
+it("scores a minimum presentation only when the response keeps requested disclosures", () => {
+  const entry = runner.presentationCases.find(c => c.id === "MIN-VER-001");
+  assert.equal(entry.walletProfile, "minimum");
+  assert.equal(entry.kind, "present");
+  assert.equal(runner.issuerCases.some(c => c.id === "MIN-VER-001"), false);
+  assert.deepEqual(runner.selectCases(["MIN-VER-001"], { trust: true, faults: false }).map(c => c.id), ["VCI-001", "VP-002", "MIN-VER-001"]);
+  assert.throws(() => runner.selectCases(["MIN-VER-001"], { trust: false, faults: true }));
+  const context = { minimum: true, requested: 1, presented: 1, withheld: 2, unrequested: 0 };
+  assert.equal(runner.judgeMinimumPresentation({ presentationContext: context }), "pass");
+  assert.equal(runner.judgeMinimumPresentation({ presentationContext: { ...context, requested: 0, presented: 0 } }), "pass");
+  assert.equal(runner.judgeMinimumPresentation({ presentationContext: { ...context, unrequested: 1 } }), "fail");
+  assert.equal(runner.judgeMinimumPresentation({ presentationContext: { ...context, minimum: false } }), "fail");
+  assert.equal(runner.judgeMinimumPresentation({ presentationContext: { ...context, withheld: 1.5 } }), "fail");
+  assert.equal(runner.judgeMinimumPresentation({}), "error");
+});
+
+it("selects a verifier proof fault only in a trust run after the signed presentation control", () => {
+  const nonce = runner.verifierCases.find(c => c.id === "NEG-VER-001");
+  const signature = runner.verifierCases.find(c => c.id === "NEG-VER-002");
+  assert.equal(nonce.fault, "wrong-proof-nonce");
+  assert.equal(nonce.actor, "verifier");
+  assert.equal(nonce.stage, "response");
+  assert.equal(nonce.error, "invalid_nonce");
+  assert.equal(signature.error, "invalid_key_binding_jwt");
+  assert.deepEqual(runner.selectCases(["NEG-VER-001"], { trust: true, faults: true }).map(c => c.id), ["VCI-001", "VP-002", "NEG-VER-001"]);
+  assert.throws(() => runner.selectCases(["NEG-VER-001"], { trust: true, faults: false }));
+  assert.throws(() => runner.selectCases(["NEG-VER-001"], { trust: false, faults: true }));
+});
+
 it("selecting a negative presentation includes fresh PID and signed control first", () => {
   const ids = runner.selectCases(["NEG-VP-002"],{trust:true,faults:true}).map(c => c.id);
   assert.deepEqual(ids,["VCI-001","VP-002","NEG-VP-002"]);

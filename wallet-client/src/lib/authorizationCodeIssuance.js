@@ -17,6 +17,7 @@ import {
   resolveCredentialScope,
   resolveCredentialRequestTargets,
 } from "./scopeResolution.js";
+import { authorizationObservation, directAuthorizationRequestUrl, isDirectAuthorizationFault } from "./directAuthorizationProbe.js";
 import {
   createTokenRequestDpopBinding,
   createResourceRequestDpopProof,
@@ -177,6 +178,7 @@ export function createAuthorizationCodeIssuance(deps) {
       pollTimeoutMs,
       pollIntervalMs,
       redirectUri = OPENID4VP_CS02_URI,
+      fault,
     },
     logSessionId,
   ) {
@@ -281,6 +283,13 @@ export function createAuthorizationCodeIssuance(deps) {
       scope: scopeResolution.scope,
       ...(minimum ? {} : { authorization_details: JSON.stringify(authzDetails) }),
     };
+    if (isDirectAuthorizationFault(fault)) {
+      if (process.env.ITB_FAULTS_ENABLED !== "true") throw new Error("invalid authorization test setup");
+      return {
+        probe: "bypass-par",
+        authorizationUrl: directAuthorizationRequestUrl(authorizeEndpoint || `${apiBase}/authorize`, authzParams),
+      };
+    }
     const attestationConfiguration = describeAttestationConfiguration(profile);
     const issuanceContext = {
       minimum,
@@ -867,6 +876,14 @@ export function createAuthorizationCodeIssuance(deps) {
 
   async function runAuthorizationCodeIssuance(args, logSessionId) {
     const prepared = await prepareAuthorization(args, logSessionId);
+    if (prepared.probe === "bypass-par") {
+      const response = await fetchImpl(prepared.authorizationUrl, { redirect: "manual" });
+      const text = await response.text().catch(() => "");
+      return {
+        actor: "issuer", stage: "authorization", rule: "bypass-par", session: logSessionId,
+        ...authorizationObservation(response.status, text),
+      };
+    }
     const code = await fetchAuthorizationCodeBlocking(prepared, logSessionId);
     return completeAuthorization(prepared, { code, state: prepared.state }, logSessionId);
   }

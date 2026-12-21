@@ -1,4 +1,5 @@
 import { isVerifierProofFault } from "./lib/verifierFaults.js";
+import { isDirectAuthorizationFault, sessionFaultAllowed } from "./lib/directAuthorizationProbe.js";
 import { resolveAuthorizationServerBase } from "./lib/authorizationServer.js";
 import { buildPreAuthorizedTokenPayload, isTokenFault, tokenProbe, tokenObservation, sendMissingWiaProbe } from "./lib/preAuthorizedToken.js";
 import { validateIssuerRegistration } from './lib/issuerRegistration.js';
@@ -454,9 +455,9 @@ app.post("/session", async (req, res) => {
   if (minimum && (!isWebuildCs01Profile(activeWalletProfile) || fault !== undefined)) {
     return res.status(400).json({ error: "invalid_request" });
   }
-  const verifierFault = isOpenId4VpDeepLink(deepLink || "") && isVerifierProofFault(fault);
-  if (fault !== undefined && (process.env.ITB_FAULTS_ENABLED !== "true" ||
-      !(verifierFault || (isTokenFault(fault) && pin && !isOpenId4VpDeepLink(deepLink || ""))))) {
+  const presentation = isOpenId4VpDeepLink(deepLink || "");
+  const verifierFault = presentation && isVerifierProofFault(fault);
+  if (!sessionFaultAllowed(fault, { enabled: process.env.ITB_FAULTS_ENABLED === "true", presentation, pin })) {
     return res.status(400).json({ error: "invalid_request" });
   }
   if (!deepLink || !sessionId) {
@@ -509,7 +510,7 @@ app.post("/session", async (req, res) => {
     // VP request
     if (isOpenId4VpDeepLink(deepLink)) {
       const verifierBase = (req.body.verifier || "http://localhost:3000").replace(/\/$/, "");
-      const result = await performPresentation({ deepLink, verifierBase, credentialType: req.body.credential, keyPath: req.body.keyPath, proofFault: verifierFault ? fault : undefined }, sessionId);
+      const result = await performPresentation({ deepLink, verifierBase, credentialType: req.body.credential, keyPath: req.body.keyPath, proofFault: verifierFault ? fault : undefined, minimum }, sessionId);
       if (verifierFault) return res.json(await setStatus("observed", { observation: result.observation }));
       const okPayload = await setStatus("ok", { result: result || { status: "ok" } });
       return res.json(okPayload);
@@ -557,8 +558,12 @@ app.post("/session", async (req, res) => {
         });
       }
 
-      if (fault && (grantRoute !== "pre-authorized_code" ||
+      if (isTokenFault(fault) && (grantRoute !== "pre-authorized_code" ||
           !grants["urn:ietf:params:oauth:grant-type:pre-authorized_code"]?.tx_code)) {
+        const state = await setStatus("failed", { error: "incompatible_fault" });
+        return res.status(400).json({ error: "invalid_request", state });
+      }
+      if (isDirectAuthorizationFault(fault) && grantRoute !== "authorization_code") {
         const state = await setStatus("failed", { error: "incompatible_fault" });
         return res.status(400).json({ error: "invalid_request", state });
       }
@@ -627,6 +632,15 @@ app.post("/session", async (req, res) => {
             pollIntervalMs: req.body.pollIntervalMs,
             redirectUri,
           };
+
+          if (isDirectAuthorizationFault(fault)) {
+            if (authHandoff) {
+              const failed = await setStatus("failed", { error: "incompatible_fault" });
+              return res.status(400).json({ error: "invalid_request", state: failed });
+            }
+            const observation = await runAuthorizationCodeIssuance({ ...issuanceArgs, fault }, sessionId);
+            return res.json(await setStatus("observed", { observation }));
+          }
 
           if (authHandoff) {
             sessionLog("[/session] auth handoff: preparing authorization. configurationId=", configurationId);

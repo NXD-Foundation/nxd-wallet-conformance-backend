@@ -1,5 +1,5 @@
 {
-  "revision": 2,
+  "revision": 4,
   "versions": {
     "CS-01": "1.4",
     "CS-02": "1.3",
@@ -540,6 +540,7 @@
       "evidence": "Correct AS and success",
       "local": true,
       "control": "VCI-001",
+      "catalog": "OPT-VCI-001",
       "request": {
         "kind": "issue",
         "path": "/vci/offer",
@@ -559,6 +560,7 @@
       "evidence": "Second AS and success",
       "local": true,
       "control": "VCI-001",
+      "catalog": "OPT-VCI-002",
       "request": {
         "kind": "issue",
         "path": "/vci/offer",
@@ -644,6 +646,7 @@
       "evidence": "Wallet presents and verifier validates",
       "local": true,
       "control": "VP-002",
+      "catalog": "MIN-VP-001",
       "trust": true,
       "path": "/verifier/minimum"
     },
@@ -658,6 +661,7 @@
       "evidence": "Same",
       "local": true,
       "control": "VP-012",
+      "catalog": "MIN-VP-002",
       "trust": true,
       "path": "/verifier/minimum"
     },
@@ -672,6 +676,7 @@
       "evidence": "Wallet rejects CS-02 prefix",
       "local": true,
       "control": "VP-002",
+      "catalog": "NEG-VP-001",
       "trust": true,
       "requestFault": "client-id-x509-san-dns"
     },
@@ -686,6 +691,7 @@
       "evidence": "Wallet rejects missing signature",
       "local": true,
       "control": "VP-002",
+      "catalog": "NEG-VP-002",
       "trust": true,
       "requestFault": "unsigned-request"
     },
@@ -700,6 +706,7 @@
       "evidence": "Wallet rejects missing registration information",
       "local": true,
       "control": "VP-002",
+      "catalog": "NEG-VP-003",
       "trust": true,
       "requestFault": "missing-verifier-info"
     },
@@ -714,6 +721,7 @@
       "evidence": "Issuer completes valid issuance",
       "local": true,
       "control": "VCI-001",
+      "catalog": "MIN-ISS-001",
       "walletProfile": "minimum"
     },
     {
@@ -728,6 +736,7 @@
       "evidence": "Issuer completes valid issuance",
       "local": true,
       "control": "VCI-007",
+      "catalog": "MIN-ISS-002",
       "walletProfile": "minimum"
     },
     {
@@ -783,8 +792,13 @@
       "classification": "required",
       "variation": "bypass-par",
       "expected": "reject",
-      "evidence": "CS-01 \u00a77.3 requires PAR and forbids a direct authorization request. The case stays unscored until a local probe records the rejection.",
-      "local": false
+      "evidence": "Issuer returns invalid_request",
+      "local": true,
+      "control": "VCI-001",
+      "fault": "bypass-par",
+      "error": "invalid_request",
+      "stage": "authorization",
+      "catalog": "NEG-ISS-004"
     },
     {
       "id": "MIN-VER-001",
@@ -795,7 +809,11 @@
       "variation": "Minimum wallet, requested disclosures only",
       "expected": "success",
       "evidence": "Verifier accepts valid response",
-      "local": false
+      "local": true,
+      "control": "VP-002",
+      "catalog": "MIN-VER-001",
+      "trust": true,
+      "walletProfile": "minimum"
     },
     {
       "id": "NEG-VER-001",
@@ -806,9 +824,11 @@
       "variation": "wrong-proof-nonce",
       "expected": "reject",
       "evidence": "Verifier rejects nonce binding",
-      "local": false,
+      "local": true,
+      "control": "VP-002",
       "catalog": "NEG-VER-001",
-      "vendorFault": "wrong-proof-nonce"
+      "vendorFault": "wrong-proof-nonce",
+      "error": "invalid_nonce"
     },
     {
       "id": "NEG-VER-002",
@@ -819,9 +839,11 @@
       "variation": "invalid-proof-signature inside valid protected response",
       "expected": "reject",
       "evidence": "Verifier rejects presentation proof",
-      "local": false,
+      "local": true,
+      "control": "VP-002",
       "catalog": "NEG-VER-002",
-      "vendorFault": "invalid-proof-signature"
+      "vendorFault": "invalid-proof-signature",
+      "error": "invalid_key_binding_jwt"
     }
   ]
 }

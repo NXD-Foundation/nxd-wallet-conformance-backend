@@ -94,3 +94,24 @@ export function filterSdJwtByDcqlClaims(sdJwt, dcqlCredentialQuery) {
 
   return `${issuerJwt}${filteredDisclosures.length > 0 ? `~${filteredDisclosures.join("~")}` : ""}~`;
 }
+
+// A minimum presentation sends the disclosures required by the query and withholds the rest.
+export function selectMinimumPresentation(sdJwt, query) {
+  if (!["dc+sd-jwt", "vc+sd-jwt"].includes(query?.format) || !Array.isArray(query?.claims) || query.claims.length === 0) {
+    throw new Error("minimum presentation requires requested disclosures");
+  }
+  const before = sdJwtWithoutKbJwt(sdJwt).disclosures;
+  const filtered = filterSdJwtByDcqlClaims(sdJwt, query);
+  const presented = sdJwtWithoutKbJwt(filtered).disclosures;
+  const allowed = new Set(presented);
+  return {
+    sdJwt: filtered,
+    presentationContext: {
+      minimum: true,
+      requested: presented.length,
+      presented: presented.length,
+      withheld: before.filter((item) => !allowed.has(item)).length,
+      unrequested: presented.filter((item) => !before.includes(item)).length,
+    },
+  };
+}

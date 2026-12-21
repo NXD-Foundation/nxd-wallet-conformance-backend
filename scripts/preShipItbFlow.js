@@ -12,6 +12,7 @@ import {
   judgeWalletRejection,
   judgeRejection,
   judgeMinimumIssuance,
+  judgeMinimumPresentation,
   judgeProducerOffer,
   caseRequest,
   checkInvocationLink,
@@ -353,8 +354,8 @@ async function runCase(testCase, { issuer, wallet }, run, control) {
       return { id: testCase.id, result, sessionId, ms: Date.now() - started };
     }
     if (testCase.fault) {
-      const expected = { run, attempt: 1, id: testCase.id, session: sessionId, actor: "issuer",
-        stage: "token", rule: testCase.fault, error: testCase.error };
+      const expected = { run, attempt: 1, id: testCase.id, session: sessionId, actor: testCase.actor || "issuer",
+        stage: testCase.stage || "token", rule: testCase.fault, error: testCase.error };
       const { observation, status } = walletResponse.body || {};
       const result = status === "observed" && observation && observation.outcome !== "error"
         ? judgeRejection(expected, control, [{ ...observation, run, attempt: 1, id: testCase.id }])
@@ -367,7 +368,10 @@ async function runCase(testCase, { issuer, wallet }, run, control) {
       const excerpt = await failureExcerpt(issuer, wallet, sessionId);
       return { id: testCase.id, ...classified, detail: [classified.detail, excerpt].filter(Boolean).join("\n"), sessionId, ms: Date.now() - started };
     }
-    if (testCase.walletProfile && walletResponse.body.result?.issuanceContext?.minimum !== true) {
+    if (testCase.walletProfile && testCase.kind === "present") {
+      const result = judgeMinimumPresentation(walletResponse.body.result);
+      if (result !== "pass") return { id: testCase.id, result, detail: "minimum presentation evidence missing", sessionId, ms: Date.now() - started };
+    } else if (testCase.walletProfile && walletResponse.body.result?.issuanceContext?.minimum !== true) {
       return { id: testCase.id, result: "error", detail: "minimum wallet evidence missing", sessionId };
     }
     if (testCase.profile) {
