@@ -125,7 +125,7 @@ export function trustDecisionAccepted(decision) {
 
 export function resolveVerifierCredentialContext({ format, vct = null, doctype = null } = {}) {
   const resolved = defaultRulebookResolver.local({ vct, doctype, format });
-  const names = { PID: "pid", QEAA: "qeaa", "PuB-EAA": "pub-eaa", "non-qualified-EAA": "eaa" };
+  const names = { "ITB-QES-approval": "qes-approval", PID: "pid", QEAA: "qeaa", "PuB-EAA": "pub-eaa", "non-qualified-EAA": "eaa" };
   return { role: resolved?.role || null, credentialType: resolved ? names[resolved.legalCategory] : format === "mso_mdoc" ? "mdoc" : "unknown" };
 }
 

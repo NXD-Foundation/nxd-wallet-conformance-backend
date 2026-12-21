@@ -278,7 +278,7 @@ async function createLocalKeyWalletUnitAttestationClientAuth({
       headerParams: cs01 ? { x5c: walletProvider.x5c } : null,
       extraClaims: cs01
         ? {
-            wallet_name: "Test Wallet Client",
+            wallet_name: "ITB+",
             wallet_version: "1.0.0",
             wallet_link: "https://wallet-provider.example/wallet-client",
             wallet_solution_certification_information: {

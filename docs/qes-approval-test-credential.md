@@ -20,6 +20,11 @@ Qualified status and QTSP accreditation are not asserted by this credential.
 A production QTSP must supply its own credential policy, account binding,
 trust material and RSSP signature activation.
 
+For Trust Framework VP-004, the local `itb-qes-approval` policy uses the
+`pid-provider` trusted list because the default pilot issuer signs with its
+PID issuer certificate. `ITB-QES-approval` is a local test category only.
+The credential conveys neither PID attributes nor QTSP qualification.
+
 Issue via `/vci/offer?flow=authorization_code&credential_type=urn:webuild:itb:test:qes-approval:1&credential_format=sd-jwt&signature_type=x509`.
 Then request `/x509/generateVPRequestTransaction?response_mode=direct_post.jwt`.
 The explicit `cs03=1` selector retains the CSC wallet-centric signing flow.

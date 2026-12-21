@@ -53,7 +53,10 @@ The primary supported credential families are SD-JWT VC, JWT VC, and
 `urn:eudi:pid:se:1`, Power of Representation
 `https://credentials.webuild.eu/power-of-x/v7`, and EU Company Certificate
 `uri:eu.eudi.eucc.1`. Those three are advertised again on the pid, qeaa, and
-pub-eaa role profiles respectively. Each of them always carries this issuer's
+pub-eaa role profiles respectively. For trust-enabled X.509 issuance the default
+issuer uses the QEAA certificate for Power of Representation and the public EAA
+certificate for EU Company Certificate, including their status lists. The Swedish
+PID keeps the default PID certificate. Each of them always carries this issuer's
 Token Status List, because each stays valid for more than 24 hours. Redis provides session, state, nonce, and deferred
 issuance storage. The public protocol shape is mostly configured through
 `data/issuer-config.json`, `data/verifier-config.json`, and

@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { fetchDocument } from './fetch.js';
 
 const catalogue = JSON.parse(readFileSync(new URL('../data/trust/rulebook-policies.v1.json', import.meta.url), 'utf8'));
-const CATEGORY_ROLES = Object.freeze({ PID: 'pid-provider', QEAA: 'qeaa-provider', 'PuB-EAA': 'pub-eaa-provider', 'non-qualified-EAA': 'eaa-provider' });
+const CATEGORY_ROLES = Object.freeze({ 'ITB-QES-approval': 'pid-provider', PID: 'pid-provider', QEAA: 'qeaa-provider', 'PuB-EAA': 'pub-eaa-provider', 'non-qualified-EAA': 'eaa-provider' });
 const CATEGORY_VALUES = new Map([
   ['PID', 'PID'], ['QEAA', 'QEAA'], ['PuB-EAA', 'PuB-EAA'], ['PUB-EAA', 'PuB-EAA'], ['Pub-EAA', 'PuB-EAA'], ['PubEAA', 'PuB-EAA'],
   ['EAA', 'non-qualified-EAA'], ['non-qualified-EAA', 'non-qualified-EAA'],

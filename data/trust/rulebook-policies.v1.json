@@ -1,8 +1,17 @@
 {
   "schemaVersion": 1,
-  "policySetVersion": "2026-12-10.2",
+  "policySetVersion": "2026-12-21.1",
   "catalogueCommit": "a18e79f825c0974634c202fa29830c18774cd48e",
   "policies": [
+    {
+      "id": "itb-qes-approval",
+      "version": "1",
+      "types": ["urn:webuild:itb:test:qes-approval:1"],
+      "categories": ["ITB-QES-approval"],
+      "fixedCategory": "ITB-QES-approval",
+      "source": "Local pilot issuer binding for docs/qes-approval-test-credential.md",
+      "trustMechanisms": { "ITB-QES-approval": "trusted-list" }
+    },
     {
       "id": "legacy-pid-provider",
       "version": "1",

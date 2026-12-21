@@ -24,7 +24,7 @@ import {
 import fs from "fs";
 import { SDJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
 import { disclosureFrameWithoutStatus, embedIssuerOwnedStatus } from "./credentialStatusIssuance.js";
-import { bu6SdJwtPayload } from "./bu6CredentialPayloads.js";
+import { BU6_POX_VCT, BU6_EUCC_VCT, bu6SdJwtPayload } from "./bu6CredentialPayloads.js";
 
 /** JWT typ header for SD-JWT credentials 
  * https://www.w3.org/TR/vc-jose-cose/?utm_source=chatgpt.com#securing-with-sd-jwt 
@@ -86,13 +86,12 @@ const certificatePemX509 = fs.readFileSync(
   "utf8"
 );
 
-/**
- * x509 issuance material. trustFramework sessions use the IDunion PID issuer
- * certificate. Every other session keeps the local x509EC pair.
- */
-function resolveX509IssuanceMaterial(sessionObject) {
+// The default BU6 issuer serves several trust roles under one issuer URL.
+function resolveX509IssuanceMaterial(sessionObject, vct) {
   if (sessionObject?.issuerProfile) return loadProfileCredentialSigningMaterial(sessionObject.issuerProfile);
   if (isTrustFrameworkSession(sessionObject)) {
+    if (vct === BU6_POX_VCT) return loadProfileCredentialSigningMaterial("qeaa");
+    if (vct === BU6_EUCC_VCT) return loadProfileCredentialSigningMaterial("pub-eaa");
     const { privateKeyPkcs8, certChain } = loadTrustFrameworkIssuerMaterial();
     return {
       privateKeyPem: privateKeyPkcs8,
@@ -108,7 +107,7 @@ function resolveX509IssuanceMaterial(sessionObject) {
 }
 
 // Status lists are verified with the key that signed the credential.
-export function resolveIssuerSigningMaterial(sessionObject = {}, serverURL) {
+export function resolveIssuerSigningMaterial(sessionObject = {}, serverURL, vct) {
   const resolvedServerURL = serverURL ?? process.env.SERVER_URL ?? "http://localhost:3000";
   const effectiveSignatureType =
     sessionObject?.isHaip && process.env.ISSUER_SIGNATURE_TYPE === "x509"
@@ -116,7 +115,7 @@ export function resolveIssuerSigningMaterial(sessionObject = {}, serverURL) {
       : sessionObject?.signatureType || "kid-jwk";
 
   if (effectiveSignatureType === "x509") {
-    const material = resolveX509IssuanceMaterial(sessionObject);
+    const material = resolveX509IssuanceMaterial(sessionObject, vct);
     return { privateKeyPem: material.privateKeyPem, header: { x5c: material.x5c } };
   }
   if (effectiveSignatureType === "did:web" || effectiveSignatureType === "did:jwk") {
@@ -481,7 +480,7 @@ export async function handleCredentialGenerationBasedOnFormat(
 
   if (effectiveSignatureType === "x509") {
     console.log("x509 signature type selected.");
-    x509Material = resolveX509IssuanceMaterial(sessionObject);
+    x509Material = resolveX509IssuanceMaterial(sessionObject, vct);
     ({ signer, verifier } = await createSignerVerifierX509(
       x509Material.privateKeyPem,
       x509Material.certificatePem,
@@ -1441,7 +1440,7 @@ export async function handleCredentialGenerationBasedOnFormatDeferred(
       ? "x509"
       : sessionObject.signatureType || "kid-jwk";
   if (effectiveSignatureType === "x509") {
-    x509Material = resolveX509IssuanceMaterial(sessionObject);
+    x509Material = resolveX509IssuanceMaterial(sessionObject, vct);
     ({ signer, verifier } = await createSignerVerifierX509(
       x509Material.privateKeyPem,
       x509Material.certificatePem,

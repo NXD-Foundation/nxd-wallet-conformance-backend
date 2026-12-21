@@ -55,7 +55,7 @@ describe("wallet-client walletUnitAttestation (Phase 7)", () => {
     expect(allowsLegacyBodyClientAssertion(COMPAT)).to.equal(true);
   });
 
-  it("generates TS03-shaped WIA OAuth client auth headers in CS-01 mode", async () => {
+  it("generates CS-01 WIA headers matching the UAegean ITB+ wallet service name", async () => {
     const result = await createWalletUnitAttestationClientAuth({
       profile: CS01,
       keyPath: undefined,
@@ -78,7 +78,7 @@ describe("wallet-client walletUnitAttestation (Phase 7)", () => {
     expect(header).to.not.have.property("jwk");
     expect(payload).to.not.have.property("iss");
     expect(payload).to.have.property("sub", "wallet-client");
-    expect(payload).to.have.property("wallet_name", "Test Wallet Client");
+    expect(payload).to.have.property("wallet_name", "ITB+");
     expect(payload).to.have.property("wallet_version", "1.0.0");
     expect(payload).to.have.property("wallet_solution_certification_information");
     expect(payload).to.have.nested.property("client_status.status.status_list.uri");

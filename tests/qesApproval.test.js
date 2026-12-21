@@ -3,7 +3,8 @@ import { generateKeyPair, exportJWK, SignJWT, decodeJwt } from "jose";
 import { expect } from 'chai';
 import { createHash } from 'crypto';
 import { createQesApprovalTransactionData, QES_APPROVAL_DCQL_QUERY } from '../utils/routeUtils.js';
-import { validateCs02KeyBindingJwtClaims } from '../utils/cs02VerifierResponse.js';
+import { setTrustResolverForTests, clearTrustResolverForTests } from "../utils/trustFrameworkPolicy.js";
+import { validateCs02SdJwtPresentation, validateCs02KeyBindingJwtClaims } from '../utils/cs02VerifierResponse.js';
 import { buildCs02TransactionDataProofClaims } from '../wallet-client/src/lib/presentation.js';
 import fs from 'node:fs';
 
@@ -17,6 +18,38 @@ describe('QTSP test approval credential', () => {
     const issued = decodeJwt(token.split('~')[0]);
     expect(issued.vct).to.equal('urn:webuild:itb:test:qes-approval:1');
     expect(issued.cnf.jwk).to.deep.equal(jwk);
+  });
+  it('checks VP-004 against the pilot issuer list and preserves an unlisted issuer rejection', async () => {
+    const holder = await generateKeyPair('ES256');
+    const jwk = await exportJWK(holder.publicKey);
+    const proof = await new SignJWT({ iss: 'holder', aud: 'http://localhost:3000', nonce: 'test' })
+      .setProtectedHeader({ alg: 'ES256', typ: 'openid4vci-proof+jwt', jwk }).sign(holder.privateKey);
+    const credQuery = QES_APPROVAL_DCQL_QUERY.credentials[0];
+    const prefix = await handleCredentialGenerationBasedOnFormat(
+      { vct: credQuery.meta.vct_values[0], proofs: { jwt: [proof] } },
+      { signatureType: 'x509', isHaip: false }, 'http://localhost:3000', 'dc+sd-jwt');
+    const transactionData = [Buffer.from(JSON.stringify(createQesApprovalTransactionData())).toString('base64url')];
+    const kb = await new SignJWT({
+      nonce: 'n1', aud: 'client', sd_hash: createHash('sha256').update(prefix).digest('base64url'),
+      ...buildCs02TransactionDataProofClaims(transactionData, credQuery),
+    }).setIssuedAt().setProtectedHeader({ alg: 'ES256', typ: 'kb+jwt' }).sign(holder.privateKey);
+    const session = { trustPolicy: { mode: 'webuild', profile: 'webuild-wp4-pilot' } };
+    const present = () => validateCs02SdJwtPresentation({
+      sdJwt: prefix + kb, sessionNonce: 'n1', clientId: 'client', transactionData, credQuery,
+      context: { session, skipCredentialStatus: true },
+    });
+    let listed = true;
+    setTrustResolverForTests({ resolve: async ({ role }) => ({
+      trusted: listed && role === 'pid-provider', reasonCode: listed ? 'TRUSTED' : 'ENTITY_NOT_LISTED',
+    }) });
+    try {
+      expect((await present()).credentialTrust.trusted).to.equal(true);
+      listed = false;
+      await present().then(() => expect.fail('accepted unlisted issuer'),
+        error => expect(error.message).to.include('ENTITY_NOT_LISTED'));
+    } finally {
+      clearTrustResolverForTests();
+    }
   });
   it('does not authorize an approval request using PID or unrelated credential queries', () => {
     const encoded = Buffer.from(JSON.stringify(createQesApprovalTransactionData())).toString('base64url');

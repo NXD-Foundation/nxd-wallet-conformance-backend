@@ -21,6 +21,14 @@ import {
 } from "../utils/trustFrameworkPolicy.js";
 
 describe("Phase 3 Wallet Provider trust policy", () => {
+  it("maps only the configured mock QES approval version to the pilot PID issuer list", () => {
+    const context = version => resolveVerifierCredentialContext({
+      format: "dc+sd-jwt", vct: `urn:webuild:itb:test:qes-approval:${version}`,
+    });
+    expect(context(1)).to.deep.equal({ role: "pid-provider", credentialType: "qes-approval" });
+    expect(context(2).role).to.equal(null);
+  });
+
   afterEach(() => clearTrustResolverForTests());
 
   it("copies an already-revoked issuance flag onto the session", () => {

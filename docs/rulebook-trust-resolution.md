@@ -2,7 +2,7 @@
 
 `trust/rulebookResolver.js` is shared by wallet storage and verifier credential
 trust checks. `data/trust/rulebook-policies.v1.json` is the deployed policy
-catalogue: schema version 1, policy-set version `2026-12-10.2`, and individual
+catalogue: schema version 1, policy-set version `2026-12-21.1`, and individual
 policy revisions. Rulebook Markdown is never fetched or interpreted at runtime.
 The policies pin catalogue commit `a18e79f825c0974634c202fa29830c18774cd48e`.
 

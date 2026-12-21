@@ -891,16 +891,16 @@ const handleAuthorizationCodeFlow = async (
   return tokenResponse;
 };
 
-function issuedCredentialStatus(sessionObject) {
+function issuedCredentialStatus(sessionObject, vct) {
   return allocateIssuedCredentialStatus({
     baseUrl: getServerUrl(),
     revoked: sessionObject?.issueRevoked === true,
-    signing: resolveIssuerSigningMaterial(sessionObject, getServerUrl()),
+    signing: resolveIssuerSigningMaterial(sessionObject, getServerUrl(), vct),
   });
 }
 
 // Handle immediate credential issuance
-const handleImmediateCredentialIssuance = async (
+export const handleImmediateCredentialIssuance = async (
   requestBody,
   sessionObject,
   effectiveConfigurationId,
@@ -930,7 +930,7 @@ const handleImmediateCredentialIssuance = async (
   recordCredentialStatus(sessionObject, applyIssuerOwnedCredentialStatus(requestBody, {
     enabled: (sessionRevocationEnabled(sessionObject) || bu6AlwaysPublishesStatusList(effectiveConfigurationId))
       && (format === "dc+sd-jwt" || format === "vc+sd-jwt"),
-    allocate: () => issuedCredentialStatus(sessionObject),
+    allocate: () => issuedCredentialStatus(sessionObject, effectiveConfigurationId),
   }));
 
   const credential = await handleCredentialGenerationBasedOnFormat(
@@ -2684,7 +2684,7 @@ sharedRouter.post("/credential_deferred", async (req, res) => {
     const { credential, reused } = await issueDeferredCredentialOnce(sessionObject, () => {
       recordCredentialStatus(sessionObject, applyIssuerOwnedCredentialStatus(sessionObject.requestBody, {
         enabled: sessionRevocationEnabled(sessionObject) || bu6AlwaysPublishesStatusList(sessionObject.requestBody?.vct),
-        allocate: () => issuedCredentialStatus(sessionObject),
+        allocate: () => issuedCredentialStatus(sessionObject, sessionObject.requestBody.vct),
       }));
       return handleCredentialGenerationBasedOnFormatDeferred(sessionObject, sessionIssuerUrl(getServerUrl(), sessionObject));
     });
